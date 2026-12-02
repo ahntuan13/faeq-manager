@@ -506,7 +506,7 @@ export function keepFocus(fn) {
 
 
 /* ---------------- Luân chuyển: đề nghị thay đổi (Changing) → chốt mới cập nhật sổ ---------------- */
-export const CHANGE_FIELDS = [['location', 'Current Location'], ['holderName', 'User'], ['siteManager', 'Site Manager'], ['job', 'Job for Dept.']];
+export const CHANGE_FIELDS = [['location', 'Current Location'], ['holderName', 'User'], ['siteManager', 'Site Manager'], ['job', 'Job number']];
 export const pendingChange = a => (a && a.change && a.change.no ? a.change : null);
 export async function requestTransfer(f) {
   const codes = [...f.codes];

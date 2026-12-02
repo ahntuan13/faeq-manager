@@ -145,7 +145,7 @@ export function pageAssets(el, arg) {
       ${filterSel('sm', 'Tất cả Site Manager', opts(a => a.siteManager), st.sm)}${filterSel('loc', 'Tất cả vị trí', opts(a => a.location), st.loc)}
       ${st.cat || st.grp || st.dep || st.sm || st.loc || st.q ? '<button class="btn sm ghost" data-x="reset">Xoá lọc</button>' : ''}</div>
       ${st.sel.size ? `<div class="toolbar" style="background:#faf9ff"><b>Đã chọn ${st.sel.size}</b><button class="btn sm" data-x="labels">${icon('qr')}In tem</button>${can('move') ? `<button class="btn sm" data-x="issue">Cấp phát</button>` : ''}${can('move.request') ? `<button class="btn sm" data-x="transfer">Luân chuyển</button>` : ''}${can('move') ? `<button class="btn sm" data-x="return">Thu hồi</button>` : ''}${can('move') && [...st.sel].some(c => pendingChange(assetByCode(c))) ? `<button class="btn sm pri" data-x="confirm">${icon('check')}Chốt thay đổi</button>` : ''}<button class="btn sm ghost" data-x="clear">Bỏ chọn</button></div>` : ''}
-      <div class="tbl-wrap">${rows.length ? `<table class="tbl dense"><thead><tr class="th-top"><th colspan="${COLN - 5}"></th><th colspan="5" class="chg chg-first chg-head">Changing <span style="font-weight:400;text-transform:none">· thông tin mới chờ chốt</span></th></tr><tr><th style="width:30px"><input type="checkbox" data-all ${allOn ? 'checked' : ''}></th><th class="hide-m">No</th><th class="hide-m">Group / Type</th><th>FA Name / New code</th><th>Status</th><th>Khấu hao</th><th>Current location</th><th>User</th>${showSM ? '<th class="hide-m">Site Manager</th>' : ''}<th class="chg chg-first">From date</th><th class="chg">Current Location</th><th class="chg">User</th><th class="chg">Site Manager</th><th class="chg">Job for Dept.</th></tr></thead><tbody>${body}</tbody></table>`
+      <div class="tbl-wrap">${rows.length ? `<table class="tbl dense"><thead><tr class="th-top"><th colspan="${COLN - 5}"></th><th colspan="5" class="chg chg-first chg-head">Changing <span style="font-weight:400;text-transform:none">· thông tin mới chờ chốt</span></th></tr><tr><th style="width:30px"><input type="checkbox" data-all ${allOn ? 'checked' : ''}></th><th class="hide-m">No</th><th class="hide-m">Group / Type</th><th>FA Name / New code</th><th>Status</th><th>Khấu hao</th><th>Current location</th><th>User</th>${showSM ? '<th class="hide-m">Site Manager</th>' : ''}<th class="chg chg-first">From date</th><th class="chg">Current location</th><th class="chg">User</th><th class="chg">Site Manager</th><th class="chg">Job number</th></tr></thead><tbody>${body}</tbody></table>`
       : `<div class="empty">${A.length ? 'Không có tài sản phù hợp' : 'Chưa có tài sản nào. Bấm “Nhập từ Excel” để nhập file FA master list, hoặc “Thêm tài sản”.'}</div>`}</div>
       ${pages > 1 ? `<div class="pager">Trang ${st.page + 1}/${pages} <button class="btn sm" data-pg="-1" ${st.page ? '' : 'disabled'}>‹</button><button class="btn sm" data-pg="1" ${st.page + 1 < pages ? '' : 'disabled'}>›</button></div>` : ''}</div>`;
   bindTabs(el, st, 'tab', rr); bindFilters(el, st, rr); bindPager(el, st, rr);
@@ -194,9 +194,9 @@ function assetRow(a) {
     else if (k === 'dateUse' || k === 'dateEnd') o[l] = fmtDate(k === 'dateEnd' ? (a.dateEnd || addMonths(a.dateUse, a.months)) : a.dateUse);
     else o[l] = a[k] ?? '';
   }
-  o['Job for Dept.'] = a.job || '';
+  o['Job number'] = a.job || '';
   const c = a.change && a.change.no ? a.change : {};
-  o['Changing - From date'] = fmtDate(c.fromDate); o['Changing - Current Location'] = c.location || ''; o['Changing - User'] = c.holderName || ''; o['Changing - Site Manager'] = c.siteManager || ''; o['Changing - Job for Dept.'] = c.job || ''; o['Changing - Số phiếu'] = c.no || '';
+  o['Changing - From date'] = fmtDate(c.fromDate); o['Changing - Current Location'] = c.location || ''; o['Changing - User'] = c.holderName || ''; o['Changing - Site Manager'] = c.siteManager || ''; o['Changing - Job number'] = c.job || ''; o['Changing - Số phiếu'] = c.no || '';
   o['Khấu hao'] = depr(a).l;
   o['Tình trạng (app)'] = STATUS[a.status] || a.status;
   o['Phòng ban'] = a.dept || '';
@@ -538,27 +538,27 @@ export function transferForm(preset = []) {
     title: 'Luân chuyển tài sản', sub: 'Nhập thông tin mới (Changing). Thông tin cũ được giữ để đối chiếu đến khi chốt.', submit: can('move') ? 'Lưu' : 'Gửi đề nghị',
     html: `${blocked.length ? `<div class="notice warn">${blocked.length} tài sản đang có thay đổi chờ chốt nên không chọn được: ${blocked.map(h).join(', ')}</div>` : ''}
       <div class="sect"><div class="st">Tài sản</div><div data-picker></div><div style="height:10px"></div></div>
-      <div class="sect"><div class="st">Changing</div>
-       <div class="row2">${field('From date', inp('fromDate', today(), 'date'), { req: true })}${field('Current Location (mới)', combo('location', uniq(state.lists.locations.concat(A.map(a => a.location))), '', 'Dự án / phòng ban'))}</div>
-       <div class="row2">${field('User (mới)', combo('holderName', uniq(state.employees.map(e => e.name).concat(A.map(a => a.holderName))), ''))}${field('Site Manager (mới)', combo('siteManager', uniq(A.map(a => a.siteManager).concat(state.employees.map(e => e.name))), ''))}</div>
-       <div class="row2">${field('Job for Dept.', combo('job', uniq(A.map(a => a.job)), '', 'Job no / mã phòng ban'))}${field('Phòng ban', combo('dept', state.lists.depts, ''))}</div>
-       <div class="hint small muted">Ô để trống = giữ nguyên thông tin cũ.</div><div style="height:10px"></div></div>
-      <div class="sect"><div class="st">Hand-over memo</div>
-       <div class="row2">${field('Attn.', inp('m_attn', '', 'text', 'placeholder="Mặc định = User mới"'))}${field('Secretary site', combo('m_secretary', state.employees.map(e => e.name), state.profile && state.profile.role === 'secretary' ? state.profile.name : ''))}</div>
-       ${field('Purpose of transfer', inp('m_purpose', '', 'text', 'placeholder="Vd: Điều chuyển sang dự án mới"'))}
-       ${field('Remarks', inp('m_remarks', '', 'text', 'placeholder="Mặc định: Transfer to …"'))}
-       <div class="row3">${field('Occupied days', inp('m_occupiedDays', ''))}${field('Certificate no.', inp('m_certificateNo', ''))}<div></div></div>
-       ${field('Accessories or spec', '<textarea name="m_accessories" rows="2"></textarea>')}</div>
+      <div class="sect"><div class="st">Hand-over memo <span class="muted small" style="font-weight:400">· thông tin mới (Changing) — ô để trống = giữ nguyên thông tin cũ</span></div>
+       <div class="row2">${field('Attn. (User mới)', combo('holderName', uniq(state.employees.map(e => e.name).concat(A.map(a => a.holderName))), '', 'Người nhận'))}${field('Date (From date)', inp('fromDate', today(), 'date'), { req: true })}</div>
+       <div class="row2">${field('Project (Current Location)', combo('location', uniq(state.lists.locations.concat(A.map(a => a.location))), '', 'Dự án / phòng ban'))}${field('Job no (Job number)', combo('job', uniq(A.map(a => a.job)), ''))}</div>
+       <div class="row2">${field('Site Manager', combo('siteManager', uniq(A.map(a => a.siteManager).concat(state.employees.map(e => e.name))), ''))}${field('Secretary site', combo('m_secretary', state.employees.map(e => e.name), state.profile && state.profile.role === 'secretary' ? state.profile.name : ''))}</div>
+       ${field('Purpose of transfer', `<div class="seg" data-type>${['Repair', 'Borrow/Return', 'Rotation'].map(t => `<button type="button" data-t="${t}" class="${t === 'Rotation' ? 'on' : ''}">${t}</button>`).join('')}</div>`)}
+       ${field('Ghi chú mục đích', inp('m_purpose', '', 'text', 'placeholder="Vd: Điều chuyển sang dự án mới (in vào ô Remarks)"'))}
+       <div class="row3">${field('Occupied days', inp('m_occupiedDays', ''))}${field('Certificate no.', inp('m_certificateNo', ''))}${field('Phòng ban', combo('dept', state.lists.depts, ''))}</div>
+       ${field('Accessories or spec', '<textarea name="m_accessories" rows="2"></textarea>')}
+       ${field('Remarks', inp('m_remarks', '', 'text', 'placeholder="Mặc định: Transfer to …"'))}</div>
       ${can('move') ? '<label class="check"><input type="checkbox" name="confirmNow"><span>Chốt luôn <span class="muted small">(cập nhật danh sách ngay; bỏ tích để chờ đối chiếu rồi chốt sau)</span></span></label>' : '<div class="notice">Đề nghị sẽ chờ Phụ trách tài sản chốt. Danh sách tài sản hiện thông tin mới ở các cột <b>Changing</b> cho tới khi chốt.</div>'}
       <label class="check"><input type="checkbox" name="print" checked><span>Mở Hand-over Memo để in sau khi lưu</span></label>`,
     onMount(root) {
       assetPicker(root.querySelector('[data-picker]'), sortBy(pool, a => a.code), selected);
+      root.querySelectorAll('[data-type] [data-t]').forEach(b => b.onclick = () => { root.querySelectorAll('[data-type] [data-t]').forEach(x => x.classList.toggle('on', x === b)); });
       const u = root.querySelector('[name=holderName]'), d = root.querySelector('[name=dept]');
       u.onchange = () => { const e = state.employees.find(x => norm(x.name) === norm(u.value)); if (e && e.dept && !d.value) d.value = e.dept; };
     },
     async onSubmit(root) {
-      const memo = Object.fromEntries(['attn', 'secretary', 'purpose', 'remarks', 'occupiedDays', 'certificateNo', 'accessories'].map(k => [k, val(root, 'm_' + k)]));
-      memo.project = val(root, 'location'); memo.jobNo = val(root, 'job');
+      const memo = Object.fromEntries(['secretary', 'purpose', 'remarks', 'occupiedDays', 'certificateNo', 'accessories'].map(k => [k, val(root, 'm_' + k)]));
+      memo.attn = val(root, 'holderName'); memo.project = val(root, 'location'); memo.jobNo = val(root, 'job');
+      memo.type = (root.querySelector('[data-type] .on') || {}).dataset?.t || 'Rotation';
       const rec = await requestTransfer({ codes: selected, fromDate: val(root, 'fromDate'), location: val(root, 'location'), holderName: val(root, 'holderName'), siteManager: val(root, 'siteManager'), job: val(root, 'job'), dept: val(root, 'dept'), memo });
       if (can('move') && val(root, 'confirmNow')) { await confirmTransfer(rec); toast(`Đã lập và chốt ${rec.no}`); }
       else toast(`Đã lập ${rec.no}, chờ chốt`);
