@@ -3,7 +3,7 @@ import {
   state, STATUS, STATUS_COLOR, ROLES, GROUPS, AUDIT_RES, DEFAULT_LISTS, DEFAULT_SETTINGS, can, h, fmtDate, fmtDateTime, today, match, sortBy,
   initials, statusBadge, empById, assetByCode, activeAssets, heldBy, icon, toast, errMsg, confirmBox, openDrawer, val, field, inp, sel, combo,
   empSel, exportXlsx, readXlsx, pickFile, logOp, histOp, nowIso, docId, genId, qrDataUrl, assetUrl, pad,
-  keepFocus,
+  keepFocus, GROUP_LABEL, depr, addMonths,
 } from './core.js';
 import { printAudit, printHolding, TEMPLATE_KINDS, DEFAULT_TEMPLATES, tpl, printMove } from './print.js';
 import { ui, labelDialog, moveForm, empLink } from './pages-ops.js';
@@ -233,19 +233,21 @@ function importEmployees() {
 
 /* ================= REPORTS ================= */
 export function pageReports(el) {
-  const st = U('rep', { by: 'dept' });
+  const st = U('rep', { by: 'siteManager' });
   const rr = () => keepFocus(() => pageReports(el));
   const A = activeAssets();
-  const dims = { dept: 'Theo phòng ban', category: 'Theo loại', group: 'Theo nhóm', location: 'Theo vị trí', holderName: 'Theo người giữ' };
+  const dims = { siteManager: 'Theo Site Manager', location: 'Theo vị trí / dự án', dept: 'Theo phòng ban', category: 'Theo nhóm tài sản', group: 'Theo Type of FA', depr: 'Theo khấu hao', holderName: 'Theo người giữ' };
+  if (!dims[st.by]) st.by = 'siteManager';
+  const keyOf = a => st.by === 'depr' ? depr(a).l : st.by === 'group' ? (GROUP_LABEL[a.group] || a.group) : a[st.by];
   const SS = ['in_use', 'in_stock', 'on_loan', 'broken', 'lost'];
   const groups = {};
-  for (const a of A) { const k = a[st.by] || (st.by === 'dept' ? 'Chưa giao phòng ban' : st.by === 'holderName' ? 'Chưa giao người dùng' : '(trống)'); (groups[k] = groups[k] || []).push(a); }
+  for (const a of A) { const k = keyOf(a) || ({ dept: 'Chưa có phòng ban', holderName: 'Chưa giao người dùng', siteManager: 'Chưa có Site Manager', location: 'Chưa có vị trí' }[st.by] || '(trống)'); (groups[k] = groups[k] || []).push(a); }
   const rows = Object.entries(groups).sort((x, y) => y[1].length - x[1].length);
   const max = Math.max(1, ...rows.map(r => r[1].length));
   const cnt = (list, s) => list.filter(a => a.status === s).length;
   el.innerHTML = pageHead('Báo cáo', 'Báo cáo', `Số lượng tài sản đến ngày ${fmtDate(today())}, không tính tài sản đã thanh lý`, `<button class="btn" data-x="export">${icon('down')}Xuất Excel</button>`) +
     tabsHtml(Object.entries(dims).map(([k, l]) => ({ k, l })), st.by) +
-    `<div class="stats"><div class="stat"><div class="lb">Số tài sản</div><div class="v">${A.length}</div></div>${GROUPS.map(g => `<div class="stat"><div class="lb">${g}</div><div class="v">${A.filter(a => a.group === g).length}</div></div>`).join('')}<div class="stat"><div class="lb">Cần xử lý</div><div class="v">${cnt(A, 'broken') + cnt(A, 'lost')}</div></div></div>
+    `<div class="stats"><div class="stat"><div class="lb">Số tài sản</div><div class="v">${A.length}</div></div>${GROUPS.map(g => `<div class="stat"><div class="lb">${h(GROUP_LABEL[g])}</div><div class="v">${A.filter(a => a.group === g).length}</div></div>`).join('')}<div class="stat"><div class="lb">Cần xử lý</div><div class="v">${cnt(A, 'broken') + cnt(A, 'lost')}</div></div></div>
     <div class="card"><div class="hd"><div><h3>${dims[st.by]}</h3><div class="sub">Độ dài thanh theo số tài sản, màu theo tình trạng</div></div></div><div class="bd bars">
     ${rows.length ? rows.slice(0, 40).map(([k, list]) => `<div class="r"><span title="${h(k)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(k)}</span><div class="b" style="width:${list.length / max * 100}%">${SS.map(s => { const n = cnt(list, s); return n ? `<span style="width:${n / list.length * 100}%;background:${STATUS_COLOR[s]}" title="${STATUS[s]}: ${n}"></span>` : ''; }).join('')}</div><b class="right">${list.length}</b></div>`).join('') : '<div class="empty">Chưa có dữ liệu</div>'}
     <div class="legend">${SS.map(s => `<span><i style="background:${STATUS_COLOR[s]}"></i>${STATUS[s]}</span>`).join('')}</div></div></div>
@@ -445,18 +447,21 @@ async function sampleData() {
   if (state.assets.length && !await confirmBox('Thêm dữ liệu mẫu?', 'Dữ liệu mẫu được thêm vào cạnh dữ liệu đang có.')) return;
   const emps = [['NV001', 'Phạm Thị Thu Hằng', 'S-AD', 'Thủ kho', true], ['NV002', 'Trần Minh Khoa', 'S-ED', 'Kỹ sư thiết kế'], ['NV003', 'Lê Hoàng Nam', 'S-PD', 'Site Manager'], ['NV004', 'Nguyễn Thị Lan', 'S-PU', 'Nhân viên mua hàng'], ['NV005', 'Võ Thanh Tùng', 'HCM-EC', 'Kỹ sư điện'], ['NV006', 'Đặng Quốc Huy', 'S-QC', 'QC Engineer']];
   const ops = emps.map(([code, name, dept, title, k]) => ({ op: 'set', path: 'employees/' + code, data: { code, name, dept, title, phone: '09' + String(10000000 + Math.floor(Math.random() * 8e7)), email: '', isKeeper: !!k, active: true } }));
-  const items = [['Laptop', 'Laptop Dell Latitude 5540', 'Dell', 'CCDC'], ['Laptop', 'Laptop HP ProBook 450 G10', 'HP', 'CCDC'], ['Desktop', 'Desktop HP Z2 Tower G9', 'HP', 'TSCĐ'], ['Màn hình', 'Màn hình Dell 24" P2423', 'Dell', 'CCDC'], ['Printer', 'Máy in Canon LBP226dw', 'Canon', 'CCDC'], ['Projector', 'Máy chiếu Epson EB-X51', 'Epson', 'CCDC'], ['Software', 'Autodesk AEC Collection', 'Autodesk', 'TSCĐ'], ['Air conditioner', 'Máy lạnh Daikin 2HP', 'Daikin', 'TSCĐ'], ['Other equipment', 'Máy đo nhiệt độ Testo 830', 'Testo', 'CCDC'], ['Ipad', 'iPad 10th Gen', 'Apple', 'CCDC']];
+  const items = [['Laptop', 'Lenovo ThinkPad T14s G2', 'FA', 36], ['Laptop', 'Lenovo ThinkPad E15', 'EQ', 24], ['Desktop', 'Desktop HP Z2 Tower G5', 'FA', 36], ['Software', 'Software Autodesk AEC Collection', 'FA', 36], ['Software', 'Autodesk BIM - Renew', 'EQ', 12], ['Printer', 'Printer A1 Canon TM-5200', 'FA', 36], ['Projector', 'Projector Panasonic PT-LB353', 'EQ', 24], ['Air conditioner', 'Air conditioner Daikin FTC50NV1V', 'FA', 36], ['Equipment', 'Anemometer VT110', 'EQ', 24], ['Other equipment', 'Meeting table', 'OT', 0]];
+  const sites = [['HCM Office', 'Tong Thi Thu Minh'], ['Murata', 'Huynh Quang Nghia'], ['Pocari', 'Nguyen Thanh Vinh'], ['Mega-M', 'Ngo Bao Vu']];
   const site = state.settings.siteCode || 'HCM';
   const prefix = cat => (state.lists.categories.find(c => c.name === cat) || {}).prefix || 'EQ';
   const counters = {};
   const plan = ['in_use', 'in_use', 'in_use', 'in_stock', 'in_use', 'in_stock', 'in_use', 'in_use', 'broken', 'in_stock', 'in_use', 'lost'];
   let i = 0;
-  for (let r = 0; r < 2; r++) for (const [cat, name, brand, group] of items) {
+  for (let r = 0; r < 2; r++) for (const [cat, name, group, months] of items) {
     const p = prefix(cat) + site; counters[p] = (counters[p] || 0) + 1;
     const code = p + pad(900 + counters[p], 5);
     const st = plan[i++ % plan.length];
     const emp = st === 'in_use' ? emps[1 + (i % 5)] : null;
-    ops.push({ op: 'set', path: 'assets/' + code, data: { code, name, category: cat, brand, group, unit: 'cái', serial: 'SN' + (100000 + i), purchaseDate: `2025-0${1 + (i % 9)}-15`, status: st, holderId: emp ? emp[0] : '', holderName: emp ? emp[1] : '', dept: emp ? emp[2] : '', location: emp ? (i % 3 ? 'HCM Office' : 'Công trường Murata') : 'Kho HCM', createdAt: nowIso(), updatedAt: nowIso() } });
+    const [loc, sm] = sites[i % sites.length];
+    const dateUse = `${2023 + (i % 4)}-0${1 + (i % 9)}-15`;
+    ops.push({ op: 'set', path: 'assets/' + code, data: { no: i, code, name, category: cat, group, qty: '1', months, dateUse, dateEnd: addMonths(dateUse, months), serial: cat === 'Software' ? '' : 'SN' + (100000 + i), status: st, holderId: emp ? emp[0] : '', holderName: emp ? emp[1] : '', dept: emp ? emp[2] : '', location: st === 'in_stock' ? 'Kho HCM' : loc, siteManager: sm, createdAt: nowIso(), updatedAt: nowIso() } });
     ops.push(histOp(code, 'create', 'Nhập tài sản (dữ liệu mẫu)', ''));
   }
   try { await B().commit(ops); toast('Đã tạo dữ liệu mẫu'); } catch (e) { toast(errMsg(e), true); }

@@ -4,7 +4,7 @@ import {
   statusBadge, empById, assetByCode, activeAssets, heldBy, icon, toast, errMsg, confirmBox, openDrawer, val, field, inp, sel, combo,
   empSel, keeperId, assetPicker, exportXlsx, readXlsx, pickFile, saveAsset, importAssets, suggestCode, doMove, doLoan, doLoanReturn,
   setStatus, doDispose, deleteAsset, assetUrl, qrDataUrl, docId, logOp, histOp, nowIso,
-  keepFocus,
+  keepFocus, GROUP_LABEL, depr, deprBadge, DEPR, addMonths, normCategory, normType, norm, pad,
 } from './core.js';
 import { printMove, printDisposal, printLabels } from './print.js';
 import { recordAudit } from './pages-admin.js';
@@ -79,90 +79,226 @@ export function pageDashboard(el) {
 
 /* ================= ASSETS ================= */
 const ASSET_TABS = [
-  ['active', 'Đang quản lý', a => a.status !== 'disposed'], ['in_stock', 'Trong kho', a => a.status === 'in_stock'],
-  ['in_use', 'Đang sử dụng', a => a.status === 'in_use'], ['on_loan', 'Cho mượn', a => a.status === 'on_loan'],
+  ['active', 'Đang quản lý', a => a.status !== 'disposed'], ['in_use', 'Đang sử dụng', a => a.status === 'in_use'],
+  ['in_stock', 'Spare / trong kho', a => a.status === 'in_stock'], ['on_loan', 'Cho mượn', a => a.status === 'on_loan'],
   ['issue', 'Cần xử lý', a => a.status === 'broken' || a.status === 'lost'], ['broken', 'Hỏng', a => a.status === 'broken'],
   ['lost', 'Thất lạc', a => a.status === 'lost'], ['disposed', 'Đã thanh lý', a => a.status === 'disposed'], ['all', 'Tất cả', () => true],
 ];
+const GROUP_BY = { siteManager: 'Site Manager', location: 'Vị trí / dự án', dept: 'Phòng ban', category: 'Nhóm tài sản', holderName: 'Người sử dụng', '': 'Không nhóm' };
+const EMPTY_GROUP = { siteManager: '(Chưa có Site Manager)', location: '(Chưa có vị trí)', dept: '(Chưa có phòng ban)', category: '(Chưa phân nhóm)', holderName: '(Chưa giao)' };
+const noKey = a => String(a.no ?? '').padStart(6, '0') + '|' + a.code;
 export function pageAssets(el, arg) {
-  const st = U('assets', { tab: 'active', q: '', page: 0, sel: new Set() });
+  const st = U('assets', { tab: 'active', q: '', page: 0, sel: new Set(), by: 'siteManager' });
   if (arg && st._arg !== arg) { st.tab = arg; st._arg = arg; st.page = 0; }
   const rr = () => keepFocus(() => pageAssets(el));
   const tabDef = ASSET_TABS.find(t => t[0] === st.tab) || ASSET_TABS[0];
   const A = state.assets;
-  let rows = A.filter(tabDef[2]).filter(a => (!st.cat || a.category === st.cat) && (!st.grp || a.group === st.grp) && (!st.dept || a.dept === st.dept) && (!st.loc || a.location === st.loc) && match(st.q, a.code, a.name, a.serial, a.holderName, a.brand, a.model, a.location, a.siteManager));
-  rows = sortBy(rows, a => a.code);
-  const shown = rows.slice(st.page * PAGE, (st.page + 1) * PAGE);
+  let rows = A.filter(tabDef[2]).filter(a => (!st.cat || a.category === st.cat) && (!st.grp || a.group === st.grp) && (!st.dep || depr(a).k === st.dep)
+    && (!st.sm || (a.siteManager || '') === st.sm) && (!st.loc || (a.location || '') === st.loc)
+    && match(st.q, a.code, a.name, a.serial, a.holderName, a.location, a.siteManager, a.category, a.job, a.dept));
+  const gk = a => (st.by ? (a[st.by] || '') : '');
+  rows = [...rows].sort((x, y) => (st.by ? (gk(x) ? 0 : 1) - (gk(y) ? 0 : 1) || gk(x).localeCompare(gk(y), 'vi') : 0) || noKey(x).localeCompare(noKey(y), 'vi', { numeric: true }));
+  const size = 100;
+  const pages = Math.ceil(rows.length / size);
+  if (st.page >= pages) st.page = Math.max(0, pages - 1);
+  const shown = rows.slice(st.page * size, (st.page + 1) * size);
   for (const c of [...st.sel]) if (!assetByCode(c)) st.sel.delete(c);
   const allOn = shown.length && shown.every(a => st.sel.has(a.code));
-  el.innerHTML = pageHead('Tài sản', 'Danh sách tài sản', `${activeAssets().length} tài sản đang quản lý`,
+  const groupCount = {};
+  if (st.by) rows.forEach(a => { const k = gk(a); groupCount[k] = (groupCount[k] || 0) + 1; });
+  const showSM = st.by !== 'siteManager';
+  const COLN = showSM ? 10 : 9;
+  let last = null;
+  const body = shown.map(a => {
+    let head = '';
+    if (st.by && gk(a) !== last) { last = gk(a); head = `<tr class="grp-row"><td colspan="${COLN}"><b>${h(last || EMPTY_GROUP[st.by])}</b> <span class="muted">· ${groupCount[last]} tài sản</span></td></tr>`; }
+    const end = a.dateEnd || addMonths(a.dateUse, a.months);
+    return head + `<tr class="click" data-code="${h(a.code)}"><td data-stop><input type="checkbox" data-sel="${h(a.code)}" ${st.sel.has(a.code) ? 'checked' : ''}></td>
+      <td class="muted hide-m">${h(a.no ?? '')}</td>
+      <td class="nowrap hide-m">${h(a.category)}${a.group ? `<div><span class="tag" title="${h(GROUP_LABEL[a.group] || '')}">${h(a.group)}</span></div>` : ''}</td>
+      <td><div class="t1">${h(a.name)}${a.qty && String(a.qty) !== '1' ? ` <span class="muted">× ${h(a.qty)}</span>` : ''}</div><div class="t2 mono">${h(a.code)}${a.serial ? ' · S/N ' + h(a.serial) : ''}</div></td>
+      <td>${statusBadge(a.status)}</td>
+      <td class="nowrap">${deprBadge(a)}${a.dateUse || end ? `<div class="t2">${a.months ? h(a.months) + ' th · ' : ''}${fmtDate(a.dateUse)}${end ? ' → ' + fmtDate(end) : ''}</div>` : ''}</td>
+      <td>${h(a.location)}</td><td>${a.holderName ? h(a.holderName) : '<span class="muted">—</span>'}${a.dept ? `<div class="t2">${h(a.dept)}</div>` : ''}</td>${showSM ? `<td class="hide-m">${h(a.siteManager)}</td>` : ''}</tr>`;
+  }).join('');
+  const opts = f => uniq(A.map(f));
+  el.innerHTML = pageHead('Tài sản', 'Danh sách tài sản', `${activeAssets().length} tài sản đang quản lý · ${uniq(activeAssets().map(a => a.siteManager)).length} Site Manager · ${uniq(activeAssets().map(a => a.location)).length} vị trí`,
     `<button class="btn" data-x="export">${icon('down')}Xuất Excel</button>` +
     (can('asset.edit') ? `<button class="btn" data-x="import">${icon('up')}Nhập từ Excel</button><button class="btn pri" data-x="add">${icon('plus')}Thêm tài sản</button>` : '')) +
     tabsHtml(ASSET_TABS.map(t => ({ k: t[0], l: t[1], n: A.filter(t[2]).length })), st.tab) +
-    `<div class="card"><div class="toolbar"><input type="search" data-q data-keep="assets-q" placeholder="Tìm mã, tên, serial, người dùng, vị trí" value="${h(st.q)}">
-      ${filterSel('cat', 'Tất cả loại', uniq(A.map(a => a.category)), st.cat)}${filterSel('grp', 'Tất cả nhóm', GROUPS, st.grp)}
-      ${filterSel('dept', 'Tất cả phòng ban', uniq(A.map(a => a.dept)), st.dept)}${filterSel('loc', 'Tất cả vị trí', uniq(A.map(a => a.location)), st.loc)}
+    `<div class="card"><div class="toolbar"><input type="search" data-q data-keep="assets-q" placeholder="Tìm mã, tên, serial, user, vị trí, site manager" value="${h(st.q)}">
+      <label class="small muted nowrap">Nhóm theo <select data-by style="width:auto">${Object.entries(GROUP_BY).map(([k, l]) => `<option value="${k}" ${k === st.by ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <span class="count">${rows.length} kết quả</span></div>
-      ${st.sel.size ? `<div class="toolbar" style="background:#faf9ff"><b>Đã chọn ${st.sel.size}</b><button class="btn sm" data-x="labels">${icon('qr')}In tem</button>${can('move') ? `<button class="btn sm" data-x="issue">Cấp phát</button><button class="btn sm" data-x="return">Thu hồi</button>` : ''}<button class="btn sm ghost" data-x="clear">Bỏ chọn</button></div>` : ''}
-      <div class="tbl-wrap">${rows.length ? `<table class="tbl"><thead><tr><th style="width:30px"><input type="checkbox" data-all ${allOn ? 'checked' : ''}></th><th>Tài sản</th><th class="hide-m">Loại</th><th class="hide-m">Nhóm</th><th>Người sử dụng</th><th class="hide-m">Vị trí</th><th>Tình trạng</th></tr></thead><tbody>
-      ${shown.map(a => `<tr class="click" data-code="${h(a.code)}"><td data-stop><input type="checkbox" data-sel="${h(a.code)}" ${st.sel.has(a.code) ? 'checked' : ''}></td><td><div class="t1">${h(a.name)}</div><div class="t2 mono">${h(a.code)}${a.serial ? ' · ' + h(a.serial) : ''}</div></td><td class="hide-m">${h(a.category)}</td><td class="hide-m">${a.group ? `<span class="tag">${h(a.group)}</span>` : ''}</td><td>${a.holderName ? `<div>${h(a.holderName)}</div>` : '<span class="muted">Chưa giao</span>'}<div class="t2">${h(a.dept)}</div></td><td class="hide-m">${h(a.location)}</td><td>${statusBadge(a.status)}</td></tr>`).join('')}
-      </tbody></table>` : `<div class="empty">${A.length ? 'Không có tài sản phù hợp' : 'Chưa có tài sản nào. Bấm “Thêm tài sản” hoặc “Nhập từ Excel”.'}</div>`}</div>${pager(rows.length, st)}</div>`;
+      <div class="toolbar" style="padding-top:0;border-top:0">
+      ${filterSel('cat', 'Tất cả nhóm tài sản', uniq(state.lists.categories.map(c => c.name).concat(A.map(a => a.category))), st.cat)}
+      <select data-f="grp" style="width:auto"><option value="">Tất cả Type of FA</option>${GROUPS.map(g => `<option value="${g}" ${g === st.grp ? 'selected' : ''}>${h(GROUP_LABEL[g])}</option>`).join('')}</select>
+      <select data-f="dep" style="width:auto"><option value="">Mọi tình trạng khấu hao</option>${Object.entries(DEPR).map(([k, l]) => `<option value="${k}" ${k === st.dep ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      ${filterSel('sm', 'Tất cả Site Manager', opts(a => a.siteManager), st.sm)}${filterSel('loc', 'Tất cả vị trí', opts(a => a.location), st.loc)}
+      ${st.cat || st.grp || st.dep || st.sm || st.loc || st.q ? '<button class="btn sm ghost" data-x="reset">Xoá lọc</button>' : ''}</div>
+      ${st.sel.size ? `<div class="toolbar" style="background:#faf9ff"><b>Đã chọn ${st.sel.size}</b><button class="btn sm" data-x="labels">${icon('qr')}In tem</button>${can('move') ? `<button class="btn sm" data-x="issue">Cấp phát</button><button class="btn sm" data-x="transfer">Luân chuyển</button><button class="btn sm" data-x="return">Thu hồi</button>` : ''}<button class="btn sm ghost" data-x="clear">Bỏ chọn</button></div>` : ''}
+      <div class="tbl-wrap">${rows.length ? `<table class="tbl dense"><thead><tr><th style="width:30px"><input type="checkbox" data-all ${allOn ? 'checked' : ''}></th><th class="hide-m">No</th><th class="hide-m">Group / Type</th><th>FA Name / New code</th><th>Status</th><th>Khấu hao</th><th>Current location</th><th>User</th>${showSM ? '<th class="hide-m">Site Manager</th>' : ''}</tr></thead><tbody>${body}</tbody></table>`
+      : `<div class="empty">${A.length ? 'Không có tài sản phù hợp' : 'Chưa có tài sản nào. Bấm “Nhập từ Excel” để nhập file FA master list, hoặc “Thêm tài sản”.'}</div>`}</div>
+      ${pages > 1 ? `<div class="pager">Trang ${st.page + 1}/${pages} <button class="btn sm" data-pg="-1" ${st.page ? '' : 'disabled'}>‹</button><button class="btn sm" data-pg="1" ${st.page + 1 < pages ? '' : 'disabled'}>›</button></div>` : ''}</div>`;
   bindTabs(el, st, 'tab', rr); bindFilters(el, st, rr); bindPager(el, st, rr);
+  el.querySelector('[data-by]').onchange = e => { st.by = e.target.value; st.page = 0; rr(); };
   el.querySelectorAll('tr[data-code]').forEach(r => r.onclick = e => { if (e.target.closest('[data-stop]')) return; go('a/' + encodeURIComponent(r.dataset.code)); });
   el.querySelectorAll('[data-sel]').forEach(c => c.onchange = () => { c.checked ? st.sel.add(c.dataset.sel) : st.sel.delete(c.dataset.sel); rr(); });
   const all = el.querySelector('[data-all]');
   if (all) all.onchange = () => { shown.forEach(a => all.checked ? st.sel.add(a.code) : st.sel.delete(a.code)); rr(); };
   const X = {
-    export: () => exportXlsx(`tai-san-${today()}.xlsx`, rows.map(assetRow)),
+    export: () => exportXlsx(`FA-master-list-${today()}.xlsx`, rows.map(assetRow), 'Data'),
     import: importAssetsFlow,
     add: () => assetForm(null),
+    reset: () => { Object.assign(st, { cat: '', grp: '', dep: '', sm: '', loc: '', q: '', page: 0 }); rr(); },
     labels: () => labelDialog(state.assets.filter(a => st.sel.has(a.code))),
-    issue: () => moveForm('issue', [...st.sel]),
-    return: () => moveForm('return', [...st.sel]),
+    issue: () => moveForm('issue', [...st.sel]), transfer: () => moveForm('transfer', [...st.sel]), return: () => moveForm('return', [...st.sel]),
     clear: () => { st.sel.clear(); rr(); },
   };
   el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => X[b.dataset.x]());
 }
-const COLS = [['code', 'Mã tài sản'], ['name', 'Tên tài sản'], ['category', 'Loại'], ['group', 'Nhóm (TSCĐ/CCDC/Khác)'], ['brand', 'Thương hiệu'], ['model', 'Model'], ['serial', 'Số serial'], ['unit', 'Đơn vị tính'], ['supplier', 'Nhà cung cấp'], ['purchaseDate', 'Ngày mua (yyyy-mm-dd)'], ['useMonth', 'Tháng năm sử dụng (yyyy-mm)'], ['dept', 'Phòng ban'], ['location', 'Vị trí'], ['holderCode', 'Mã NV người sử dụng'], ['siteManager', 'Site Manager'], ['note', 'Ghi chú']];
+
+/* Columns of the FA master list form (sheet "Data") — import & export use the same headers */
+const FORM_COLS = [
+  ['no', 'No'], ['category', 'Group'], ['name', 'FA Name'], ['code', 'New code'], ['serial', 'Serial Number'], ['group', 'Type of FA'],
+  ['qty', 'Quantity'], ['statusText', 'Status'], ['months', 'Months (allocation)'], ['dateUse', 'Date of using'], ['dateEnd', 'Date of ending'],
+  ['location', 'Curent Location'], ['holderName', 'User'], ['siteManager', 'Site Manager'],
+];
+const STATUS_OUT = { in_use: 'Use', in_stock: 'Spare', broken: 'Broken', lost: 'Lost', on_loan: 'Use', disposed: 'Disposed' };
+function statusIn(v) {
+  const s = norm(v).trim();
+  if (!s) return '';
+  if (/^(use|using|dang su dung|in use)/.test(s)) return 'in_use';
+  if (/^(spare|du phong|trong kho|in stock|stock)/.test(s)) return 'in_stock';
+  if (/^(broken|hong|damage)/.test(s)) return 'broken';
+  if (/^(lost|that lac|mat)/.test(s)) return 'lost';
+  if (/^(disposed|thanh ly|liquidat)/.test(s)) return 'disposed';
+  return '';
+}
 function assetRow(a) {
   const o = {};
-  for (const [k, l] of COLS) o[l] = k === 'holderCode' ? ((empById(a.holderId) || {}).code || '') : (a[k] || '');
-  o['Người sử dụng'] = a.holderName || '';
-  o['Tình trạng'] = STATUS[a.status] || a.status;
+  for (const [k, l] of FORM_COLS) {
+    if (k === 'statusText') o[l] = STATUS_OUT[a.status] || a.status;
+    else if (k === 'dateUse' || k === 'dateEnd') o[l] = fmtDate(k === 'dateEnd' ? (a.dateEnd || addMonths(a.dateUse, a.months)) : a.dateUse);
+    else o[l] = a[k] ?? '';
+  }
+  o['Khấu hao'] = depr(a).l;
+  o['Tình trạng (app)'] = STATUS[a.status] || a.status;
+  o['Phòng ban'] = a.dept || '';
   return o;
+}
+// Find the header row (contains "New code"/"FA Name" or "Mã tài sản"), then read rows under it.
+function parseFormRows(aoa) {
+  const key = c => norm(String(c ?? '')).replace(/\s+/g, ' ').trim();
+  const hi = aoa.findIndex(r => r && r.some(c => /^(new code|ma tai san)$/.test(key(c))) && r.some(c => /^(fa name|ten tai san)$/.test(key(c))));
+  if (hi < 0) throw new Error('Không thấy dòng tiêu đề có cột “New code” và “FA Name”.');
+  const hdr = aoa[hi].map(key);
+  const find = (...names) => hdr.findIndex(x => names.some(n => x === n || x.startsWith(n)));
+  const idx = {
+    no: find('no', 'stt'), category: find('group', 'nhom tai san', 'loai'), name: find('fa name', 'ten tai san'), code: find('new code', 'ma tai san'),
+    serial: find('serial', 'so serial'), group: find('type of fa', 'type'), qty: find('quantity', 'so luong'), statusText: find('status', 'tinh trang'),
+    months: find('months', 'so thang'), dateUse: find('date of using', 'ngay su dung'), dateEnd: find('date of ending', 'ngay het'),
+    location: find('curent location', 'current location', 'vi tri'), holderName: find('user', 'nguoi su dung'), siteManager: find('site manager'),
+  };
+  const cell = (r, k) => (idx[k] >= 0 ? r[idx[k]] : '');
+  const toIso = v => {
+    if (v instanceof Date && !isNaN(v)) return `${v.getFullYear()}-${pad(v.getMonth() + 1, 2)}-${pad(v.getDate(), 2)}`;
+    const s = String(v ?? '').trim(); if (!s) return '';
+    let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (m) return `${m[1]}-${pad(m[2], 2)}-${pad(m[3], 2)}`;
+    m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/); if (m) return `${m[3]}-${pad(m[2], 2)}-${pad(m[1], 2)}`;
+    if (/^\d{5}$/.test(s)) { const d = new Date(Date.UTC(1899, 11, 30) + +s * 864e5); return d.toISOString().slice(0, 10); }
+    return '';
+  };
+  const out = [];
+  for (let i = hi + 1; i < aoa.length; i++) {
+    const r = aoa[i] || [];
+    const name = String(cell(r, 'name') ?? '').replace(/\s+/g, ' ').trim();
+    const code = String(cell(r, 'code') ?? '').trim();
+    if (!name && !code) continue;
+    const t = s => String(s ?? '').replace(/\s+/g, ' ').trim();
+    const months = parseInt(cell(r, 'months'), 10);
+    out.push({
+      line: i + 1, no: cell(r, 'no') === '' || cell(r, 'no') == null ? '' : t(cell(r, 'no')), category: normCategory(cell(r, 'category'), state.lists.categories), name, code,
+      serial: t(cell(r, 'serial')), group: normType(cell(r, 'group')), qty: t(cell(r, 'qty')) || '1', statusText: t(cell(r, 'statusText')),
+      months: isNaN(months) ? '' : months, dateUse: toIso(cell(r, 'dateUse')), dateEnd: toIso(cell(r, 'dateEnd')),
+      location: t(cell(r, 'location')), holderName: t(cell(r, 'holderName')), siteManager: t(cell(r, 'siteManager')),
+    });
+  }
+  return out;
+}
+function readAoa(file) {
+  return new Promise((res, rej) => {
+    if (!window.XLSX) return rej(new Error('Chưa tải xong thư viện Excel, thử lại sau vài giây'));
+    const fr = new FileReader();
+    fr.onload = () => {
+      try {
+        const wb = XLSX.read(fr.result, { type: 'array', cellDates: true });
+        const name = wb.SheetNames.find(n => /^data$/i.test(n)) || wb.SheetNames[0];
+        res(XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' }));
+      } catch (e) { rej(e); }
+    };
+    fr.onerror = rej;
+    fr.readAsArrayBuffer(file);
+  });
 }
 async function importAssetsFlow() {
   openDrawer({
-    title: 'Nhập tài sản từ Excel', sub: 'Mỗi dòng một tài sản, dòng đầu là tiêu đề cột',
-    html: `<div class="notice">Tải file mẫu, điền dữ liệu rồi chọn file để nhập. Cột bắt buộc: <b>Mã tài sản</b>, <b>Tên tài sản</b>. Có <b>Mã NV người sử dụng</b> thì tài sản vào trạng thái Đang sử dụng, không có thì vào Trong kho. Mã đã tồn tại sẽ bị bỏ qua.</div>
-      <button class="btn" type="button" data-tpl>${icon('down')}Tải file mẫu</button>
-      <div style="margin-top:14px"><button class="btn pri" type="button" data-pick>${icon('up')}Chọn file Excel…</button></div><div data-out style="margin-top:12px"></div>`,
+    title: 'Nhập tài sản từ Excel', sub: 'File FA master list (sheet “Data”) hoặc file mẫu của app',
+    html: `<div class="notice">App tự tìm dòng tiêu đề (No, Group, FA Name, New code, Serial Number, Type of FA, Quantity, Status, Months, Date of using, Date of ending, Curent Location, User, Site Manager). Cột <b>Group</b> được gộp về ${state.lists.categories.length} nhóm tài sản. Mã đã có trong app sẽ bỏ qua.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" type="button" data-pick>${icon('up')}Chọn file Excel…</button><button class="btn" type="button" data-tpl>${icon('down')}Tải file mẫu</button></div><div data-out style="margin-top:14px"></div>`,
     onMount(root, close) {
-      root.querySelector('[data-tpl]').onclick = () => exportXlsx('mau-nhap-tai-san.xlsx', [Object.fromEntries(COLS.map(([k, l]) => [l, k === 'code' ? 'PCHCM00001' : k === 'name' ? 'Laptop Dell Latitude 5540' : k === 'category' ? 'Laptop' : k === 'group' ? 'CCDC' : k === 'unit' ? 'cái' : '']))]);
+      root.querySelector('[data-tpl]').onclick = () => exportXlsx('mau-FA-master-list.xlsx', [Object.fromEntries(FORM_COLS.map(([k, l]) => [l, { no: 1, category: 'Laptop', name: 'Lenovo ThinkPad T14', code: 'PCHCM00001', group: 'FA', qty: 1, statusText: 'Use', months: 36, dateUse: '14/08/2026', dateEnd: '14/08/2029', location: 'HCM Office', holderName: 'Nguyen Van A', siteManager: 'Tran Van B' }[k] ?? '']))], 'Data');
       root.querySelector('[data-pick]').onclick = async () => {
         const f = await pickFile(); if (!f) return;
         const out = root.querySelector('[data-out]');
+        out.innerHTML = '<div class="muted">Đang đọc file…</div>';
         try {
-          const raw = await readXlsx(f);
-          const get = (r, l) => { const k = Object.keys(r).find(x => x.trim().toLowerCase().startsWith(l.split(' (')[0].toLowerCase())); return k ? String(r[k]).trim() : ''; };
-          const ok = [], skip = [];
-          const seen = new Set(state.assets.map(a => a.code));
-          for (const r of raw) {
-            const a = {}; for (const [k, l] of COLS) a[k] = get(r, l);
-            if (!a.code || !a.name) { skip.push(`${a.code || '(không mã)'}: thiếu mã hoặc tên`); continue; }
-            if (seen.has(a.code)) { skip.push(`${a.code}: mã đã có`); continue; }
-            seen.add(a.code);
-            if (a.group && !GROUPS.includes(a.group)) a.group = /fa|tscđ|tscd/i.test(a.group) ? 'TSCĐ' : /eq|ccdc/i.test(a.group) ? 'CCDC' : 'Khác';
-            const emp = a.holderCode ? state.employees.find(e => (e.code || e.id) === a.holderCode) : null;
-            delete a.holderCode;
-            Object.assign(a, emp ? { status: 'in_use', holderId: emp.id, holderName: emp.name, dept: a.dept || emp.dept || '' } : { status: 'in_stock', holderId: '', holderName: '' });
-            if (!a.location) a.location = emp ? '' : state.settings.warehouse || '';
-            ok.push(a);
+          const parsed = parseFormRows(await readAoa(f));
+          const have = new Set(state.assets.map(a => a.code));
+          const seen = new Set();
+          const ok = [], dup = [], noCode = [], unknownCat = new Set();
+          for (const r of parsed) {
+            if (!r.name) continue;
+            if (!r.code) { noCode.push(r); continue; }
+            if (have.has(r.code) || seen.has(r.code)) { dup.push(r); continue; }
+            if (r.code.includes('/')) r.code = r.code.replace(/\//g, '-');
+            seen.add(r.code); ok.push(r);
           }
-          out.innerHTML = `<div class="notice">${ok.length} tài sản hợp lệ, ${skip.length} dòng bỏ qua.${skip.length ? `<div class="small muted" style="margin-top:6px;max-height:120px;overflow:auto">${skip.map(h).join('<br>')}</div>` : ''}</div>${ok.length ? `<button class="btn pri" type="button" data-go>Nhập ${ok.length} tài sản</button>` : ''}`;
-          const b = out.querySelector('[data-go]');
-          if (b) b.onclick = async () => { b.disabled = true; try { await importAssets(ok); toast(`Đã nhập ${ok.length} tài sản`); close(); } catch (e) { toast(errMsg(e), true); b.disabled = false; } };
-        } catch (e) { out.innerHTML = `<div class="notice warn">Không đọc được file: ${h(errMsg(e))}</div>`; }
+          parsed.forEach(r => { if (r.category && !state.lists.categories.some(c => c.name === r.category)) unknownCat.add(r.category); });
+          const byCat = {}; ok.concat(noCode).forEach(r => { byCat[r.category || '(trống)'] = (byCat[r.category || '(trống)'] || 0) + 1; });
+          out.innerHTML = `<div class="sect"><div class="st">Kết quả đọc file “${h(f.name)}”</div>
+            <p><b>${ok.length}</b> tài sản có mã, sẵn sàng nhập.${dup.length ? ` <b>${dup.length}</b> dòng trùng mã đã có, sẽ bỏ qua.` : ''}</p>
+            ${noCode.length ? `<label class="check"><input type="checkbox" data-gen checked><span><b>${noCode.length}</b> dòng chưa có New code (vd ${h(noCode.slice(0, 3).map(r => r.name).join(', '))}). Tích để app tự cấp mã theo nhóm + mã site (${h(state.settings.siteCode)}); bỏ tích thì không nhập các dòng này.</span></label>` : ''}
+            ${unknownCat.size ? `<div class="notice warn">Nhóm chưa có trong Danh mục: ${[...unknownCat].map(h).join(', ')}. Vẫn nhập; thêm vào Danh mục sau nếu cần.</div>` : ''}
+            <table class="tbl" style="margin-bottom:12px"><thead><tr><th>Nhóm tài sản</th><th class="right">Số dòng</th></tr></thead><tbody>${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<tr><td>${h(k)}</td><td class="right">${n}</td></tr>`).join('')}</tbody></table>
+            <button class="btn pri" type="button" data-go>Nhập vào app</button></div>`;
+          out.querySelector('[data-go]').onclick = async e => {
+            const b = e.currentTarget; b.disabled = true; b.textContent = 'Đang nhập…';
+            try {
+              const rows = [...ok];
+              const gen = out.querySelector('[data-gen]');
+              if (noCode.length && gen && gen.checked) {
+                const taken = new Set([...have, ...seen]);
+                const next = {};
+                for (const r of noCode) {
+                  const pre = (((state.lists.categories.find(c => c.name === r.category) || {}).prefix) || 'EQ').toUpperCase() + (state.settings.siteCode || '').toUpperCase();
+                  if (next[pre] === undefined) { const re = new RegExp('^' + pre + '(\\d+)'); next[pre] = Math.max(0, ...[...taken].map(c => { const m = String(c).toUpperCase().match(re); return m ? +m[1] : 0; })); }
+                  let c; do { c = pre + pad(++next[pre], 5); } while (taken.has(c));
+                  taken.add(c); rows.push({ ...r, code: c, note: 'Mã do app cấp khi nhập Excel (file gốc chưa có New code)' });
+                }
+              }
+              const assets = rows.map(r => {
+                let status = statusIn(r.statusText) || (r.holderName ? 'in_use' : 'in_stock');
+                if (status === 'disposed') status = 'disposed';
+                const emp = r.holderName ? state.employees.find(x => norm(x.name) === norm(r.holderName)) : null;
+                const { line, statusText, ...a } = r;
+                return { ...a, status, holderId: emp ? emp.id : '', dept: emp ? emp.dept || '' : '', unit: '' };
+              });
+              await importAssets(assets);
+              toast(`Đã nhập ${assets.length} tài sản`);
+              close();
+            } catch (er) { toast(errMsg(er), true); b.disabled = false; b.textContent = 'Nhập vào app'; }
+          };
+        } catch (e) { console.error(e); out.innerHTML = `<div class="notice warn">Không đọc được file: ${h(errMsg(e))}</div>`; }
       };
     },
   });
@@ -171,28 +307,39 @@ async function importAssetsFlow() {
 export function assetForm(a, { dup } = {}) {
   const isNew = !a || dup;
   const L = state.lists;
-  const d = a ? { ...a } : { group: 'CCDC', unit: 'cái', location: state.settings.warehouse, purchaseDate: today() };
-  if (dup) d.code = '';
+  const d = a ? { ...a } : { group: 'FA', qty: '1', months: 36, dateUse: today(), location: state.settings.warehouse };
+  if (dup) { d.code = ''; d.serial = ''; d.no = ''; }
   const cats = L.categories.map(c => c.name);
+  const holderEditable = isNew;
   openDrawer({
     title: dup ? 'Nhân bản tài sản' : isNew ? 'Thêm tài sản' : 'Sửa tài sản',
-    sub: isNew ? 'Tài sản mới vào kho với tình trạng Trong kho' : h(a.code),
+    sub: isNew ? 'Có User thì tài sản vào Đang sử dụng, không có thì vào Spare / trong kho' : h(a.code),
     submit: isNew ? 'Thêm tài sản' : 'Lưu',
     html: `<div class="sect"><div class="st">Thông tin chung</div>
-      ${field('Tên tài sản', inp('name', d.name, 'text', 'placeholder="Vd: Laptop Dell Latitude 5540"'), { req: true })}
-      <div class="row2">${field('Loại tài sản', sel('category', cats.includes(d.category) || !d.category ? cats : [d.category, ...cats], d.category, { empty: 'Chọn loại' }))}
-      ${field('Mã tài sản', inp('code', d.code, 'text', isNew ? '' : 'readonly'), { req: true, hint: isNew ? 'Tự gợi ý theo loại + mã site, sửa được' : 'Mã đã gắn tem, không đổi được' })}</div>
-      <div class="row2">${field('Thương hiệu', inp('brand', d.brand))}${field('Model', inp('model', d.model))}</div>
-      <div class="row2">${field('Nhóm', sel('group', GROUPS, d.group))}${field('Đơn vị tính', combo('unit', L.units, d.unit))}</div>
-      <div class="row2">${field('Số serial', inp('serial', d.serial))}${isNew ? field('Số lượng', inp('qty', 1, 'number', 'min="1" max="200"'), { hint: 'Nhiều máy giống nhau: mỗi máy một mã, một tem' }) : ''}</div></div>
-      <div class="sect"><div class="st">Mua sắm</div>
-      <div class="row2">${field('Ngày mua', inp('purchaseDate', d.purchaseDate, 'date'))}${field('Nhà cung cấp', combo('supplier', L.suppliers, d.supplier))}</div>
-      ${field('Tháng năm sử dụng', inp('useMonth', d.useMonth, 'month'), { hint: 'Trống thì lần cấp phát đầu tự ghi' })}</div>
+      ${field('FA Name', inp('name', d.name, 'text', 'placeholder="Vd: Lenovo ThinkPad T14s G2"'), { req: true })}
+      <div class="row2">${field('Group (nhóm tài sản)', sel('category', cats.includes(d.category) || !d.category ? cats : [d.category, ...cats], d.category, { empty: 'Chọn nhóm' }))}
+      ${field('New code', inp('code', d.code, 'text', isNew ? '' : 'readonly'), { req: true, hint: isNew ? 'Tự gợi ý theo nhóm + mã site, sửa được' : 'Mã đã gắn tem, không đổi được' })}</div>
+      <div class="row3">${field('Type of FA', sel('group', GROUPS.map(g => ({ value: g, label: g })), d.group, { empty: '—' }))}${field('Quantity', inp('qty', d.qty, 'text'))}${field('No (số thứ tự sổ)', inp('no', d.no, 'text'))}</div>
+      ${field('Serial Number', inp('serial', d.serial))}</div>
+      <div class="sect"><div class="st">Khấu hao (theo thời gian, không ghi tiền)</div>
+      <div class="row3">${field('Months (allocation)', inp('months', d.months, 'number', 'min="0" max="240"'), { hint: '0 = không khấu hao' })}${field('Date of using', inp('dateUse', d.dateUse, 'date'))}${field('Date of ending', inp('dateEnd', d.dateEnd, 'date'), { hint: 'Tự tính, sửa được' })}</div>
+      <div data-depr class="small"></div></div>
+      <div class="sect"><div class="st">Vị trí & người dùng</div>
+      <div class="row2">${field('Current Location', combo('location', uniq(L.locations.concat(state.assets.map(x => x.location))), d.location, 'Dự án / văn phòng / kho'))}${field('Site Manager', combo('siteManager', uniq(state.assets.map(x => x.siteManager).concat(state.employees.map(e => e.name))), d.siteManager))}</div>
+      ${holderEditable ? `<div class="row2">${field('User', combo('holderName', uniq(state.employees.map(e => e.name).concat(state.assets.map(x => x.holderName))), d.holderName))}${field('Phòng ban', combo('dept', L.depts, d.dept))}</div>`
+        : `<div class="kv" style="margin-bottom:12px"><div><div class="k">User</div><div class="v">${h(d.holderName || '—')}</div></div><div><div class="k">Phòng ban</div><div class="v">${h(d.dept || '—')}</div></div><div><div class="k">Status</div><div class="v">${h(STATUS[d.status] || '')}</div></div></div><div class="hint small muted" style="margin:-4px 0 12px">Đổi người dùng / phòng ban qua Cấp phát, Luân chuyển, Thu hồi để có biên bản và lịch sử.</div>`}</div>
       <div class="sect"><div class="st">Khác</div>
-      <div class="row2">${field('Vị trí', combo('location', L.locations, d.location))}${field('Site Manager', combo('siteManager', state.employees.map(e => e.name), d.siteManager))}</div>
+      <div class="row3">${field('Thương hiệu', inp('brand', d.brand))}${field('Model', inp('model', d.model))}${field('Đơn vị tính', combo('unit', L.units, d.unit))}</div>
+      <div class="row2">${field('Nhà cung cấp', combo('supplier', L.suppliers, d.supplier))}${isNew ? field('Tạo nhiều mã liên tiếp', inp('copies', 1, 'number', 'min="1" max="200"'), { hint: 'Nhiều máy giống nhau: mỗi máy một mã, một tem' }) : '<div></div>'}</div>
       ${field('Link ảnh tài sản', inp('photoUrl', d.photoUrl, 'url', 'placeholder="https://… (ảnh trên Google Drive, OneDrive…)"'))}
       ${field('Ghi chú', `<textarea name="note">${h(d.note)}</textarea>`)}</div>`,
     onMount(root) {
+      const m = root.querySelector('[name=months]'), du = root.querySelector('[name=dateUse]'), de = root.querySelector('[name=dateEnd]'), box = root.querySelector('[data-depr]');
+      let endTouched = !!(d.dateEnd && d.dateEnd !== addMonths(d.dateUse, d.months));
+      de.oninput = () => { endTouched = true; show(); };
+      const show = () => { const x = { months: m.value, dateUse: du.value, dateEnd: de.value }; box.innerHTML = `Tình trạng: ${deprBadge(x)}`; };
+      const calc = () => { if (!endTouched) de.value = addMonths(du.value, m.value); show(); };
+      m.oninput = calc; du.oninput = calc; calc();
       if (!isNew) return;
       const code = root.querySelector('[name=code]');
       let touched = !!d.code;
@@ -202,12 +349,16 @@ export function assetForm(a, { dup } = {}) {
       cat.onchange = sug; sug();
     },
     async onSubmit(root) {
-      const keys = ['name', 'category', 'code', 'brand', 'model', 'group', 'unit', 'serial', 'purchaseDate', 'supplier', 'useMonth', 'location', 'siteManager', 'photoUrl', 'note'];
+      const keys = ['name', 'category', 'code', 'group', 'qty', 'no', 'serial', 'dateUse', 'dateEnd', 'location', 'siteManager', 'brand', 'model', 'unit', 'supplier', 'photoUrl', 'note'];
+      if (holderEditable) keys.push('holderName', 'dept');
       const o = Object.fromEntries(keys.map(k => [k, val(root, k)]));
+      o.months = val(root, 'months') === '' ? '' : Math.max(0, parseInt(val(root, 'months'), 10) || 0);
+      if (!o.dateEnd && o.months) o.dateEnd = addMonths(o.dateUse, o.months);
       if (!isNew) o.code = a.code;
       if (o.code.includes('/')) throw new Error('Mã tài sản không được chứa dấu /');
-      const qty = isNew ? Math.max(1, Math.min(200, parseInt(val(root, 'qty'), 10) || 1)) : 1;
-      const codes = await saveAsset(o, isNew, qty);
+      if (holderEditable && o.holderName) { const emp = state.employees.find(x => norm(x.name) === norm(o.holderName)); o.holderId = emp ? emp.id : ''; if (emp && !o.dept) o.dept = emp.dept || ''; }
+      const copies = isNew ? Math.max(1, Math.min(200, parseInt(val(root, 'copies'), 10) || 1)) : 1;
+      const codes = await saveAsset(o, isNew, copies);
       toast(isNew ? `Đã thêm ${codes.length} tài sản` : 'Đã lưu');
       if (isNew && codes.length === 1) go('a/' + encodeURIComponent(codes[0]));
     },
@@ -241,16 +392,19 @@ export function pageAsset(el, code) {
   if (E) acts.push(['dup', 'dup', 'Nhân bản: thêm máy giống máy này']);
   if (can('*admin')) acts.push(['del', 'trash', 'Xoá tài sản nhập nhầm']);
   const main = acts.find(x => ['issue', 'return', 'loanret', 'found', 'dispose'].includes(x[0]));
-  const kv = [['Mã tài sản', a.code], ['Loại', a.category], ['Nhóm', a.group], ['Thương hiệu', a.brand], ['Model', a.model], ['Số serial', a.serial], ['Ngày mua', fmtDate(a.purchaseDate)], ['Nhà cung cấp', a.supplier], ['Tháng năm sử dụng', a.useMonth ? a.useMonth.split('-').reverse().join('/') : ''], ['Người sử dụng', a.holderName], ['Phòng ban', a.dept], ['Vị trí', a.location], ['Site Manager', a.siteManager], ['Đơn vị tính', a.unit], ['Tình trạng khi giao gần nhất', a.condition]];
+  const dp = depr(a);
+  const kv = [['New code', a.code], ['Group', a.category], ['Type of FA', a.group ? GROUP_LABEL[a.group] || a.group : ''], ['Serial Number', a.serial], ['Quantity', a.qty], ['No (sổ)', a.no],
+    ['Months (allocation)', a.months === '' || a.months == null ? '' : a.months + ' tháng'], ['Date of using', fmtDate(a.dateUse)], ['Date of ending', fmtDate(a.dateEnd || addMonths(a.dateUse, a.months))],
+    ['Current Location', a.location], ['User', a.holderName], ['Site Manager', a.siteManager], ['Phòng ban', a.dept], ['Thương hiệu / Model', [a.brand, a.model].filter(Boolean).join(' ')], ['Nhà cung cấp', a.supplier], ['Tình trạng khi giao gần nhất', a.condition]];
   const auditBox = audit ? (() => { const it = audit.items[a.code]; return `<div class="notice"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${icon('check')} Đợt kiểm kê ${h(audit.no)} đang mở</b><span class="muted">Kết quả: ${it.result ? AUDIT_RES[it.result] : 'chưa kiểm'}</span><span style="flex:1"></span>${can('audit.record') ? `<div class="res-btns" data-audit="${h(audit.id)}">${Object.entries(AUDIT_RES).map(([k, l]) => `<button type="button" data-res="${k}" class="${k === 'wrong' ? 'wrong' : k} ${it.result === k ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}<a href="#/audit/${encodeURIComponent(audit.id)}">Mở đợt</a></div></div>`; })() : '';
   el.innerHTML = `<div class="crumb"><a href="#/assets">Tài sản</a> / ${h(a.code)}</div>
-    <div class="ph"><div><h1>${h(a.name)} ${statusBadge(a.status)}</h1><div class="sub">${[a.category, [a.brand, a.model].filter(Boolean).join(' '), a.serial ? 'Serial ' + a.serial : ''].filter(Boolean).map(h).join(' · ')}</div></div>
+    <div class="ph"><div><h1>${h(a.name)} ${statusBadge(a.status)}</h1><div class="sub">${[a.category, a.location, a.siteManager ? 'Site Manager ' + a.siteManager : ''].filter(Boolean).map(h).join(' · ')}</div></div>
     <div class="acts">${E && a.status !== 'disposed' ? `<button class="btn" data-a="edit">${icon('edit')}Sửa</button>` : ''}${main ? `<button class="btn pri" data-a="${main[0]}">${icon(main[1])}${h(main[2])}</button>` : ''}</div></div>
     ${auditBox}
     ${a.status === 'disposed' ? `<div class="notice warn">Đã thanh lý ngày ${fmtDate(a.disposedAt)}${a.disposalNo ? ` theo phiếu <b>${h(a.disposalNo)}</b>` : ''}.</div>` : ''}
     <div class="grid g-main">
       <div>
-        <div class="card"><div class="hd"><h3>Thông tin tài sản</h3></div><div class="bd"><div class="kv">${kv.map(([k, v]) => `<div><div class="k">${h(k)}</div><div class="v">${h(v || '—')}</div></div>`).join('')}${a.note ? `<div class="wide"><div class="k">Ghi chú</div><div class="v" style="font-weight:400">${h(a.note)}</div></div>` : ''}</div></div></div>
+        <div class="card"><div class="hd"><h3>Thông tin tài sản</h3><span style="flex:1"></span>${deprBadge(a)}</div><div class="bd"><div class="kv">${kv.map(([k, v]) => `<div><div class="k">${h(k)}</div><div class="v">${h(v || '—')}</div></div>`).join('')}${a.note ? `<div class="wide"><div class="k">Ghi chú</div><div class="v" style="font-weight:400">${h(a.note)}</div></div>` : ''}</div></div></div>
         <div class="card" style="margin-top:14px"><div class="hd"><div><h3>Lịch sử</h3><div class="sub">Nhập, cấp phát, thu hồi, mượn trả, kiểm kê, thanh lý</div></div></div><div class="bd" data-hist>${histHtml(histCache[a.code])}</div></div>
       </div>
       <div class="grid">

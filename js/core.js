@@ -5,16 +5,27 @@ export const STATUS_COLOR = { in_stock: '#2b6fd6', in_use: '#1f9d55', on_loan: '
 export const KIND = { issue: 'Cấp phát', return: 'Thu hồi', transfer: 'Luân chuyển' };
 export const KIND_PREFIX = { issue: 'BBCP', return: 'BBTH', transfer: 'BBLC' };
 export const ROLES = { admin: 'Quản trị', manager: 'Phụ trách tài sản', auditor: 'Kiểm kê' };
-export const GROUPS = ['TSCĐ', 'CCDC', 'Khác'];
+// Type of FA (cột F trong FA master list)
+export const GROUPS = ['FA', 'EQ', 'OT'];
+export const GROUP_LABEL = { FA: 'FA – Tài sản cố định', EQ: 'EQ – Công cụ dụng cụ', OT: 'OT – Khác' };
+export function normType(v) {
+  const s = String(v ?? '').trim().toUpperCase();
+  if (!s) return '';
+  if (GROUPS.includes(s)) return s;
+  if (/TSC/.test(s)) return 'FA';
+  if (/CCDC/.test(s)) return 'EQ';
+  return 'OT';
+}
 export const AUDIT_RES = { present: 'Có mặt', missing: 'Thiếu', broken: 'Hỏng', wrong: 'Sai vị trí' };
 
 export const DEFAULT_LISTS = {
+  // Nhóm tài sản = cột B (Group) của FA master list, đã gộp các cách viết khác nhau
   categories: [
-    { name: 'Laptop', prefix: 'PC' }, { name: 'Desktop', prefix: 'PC' }, { name: 'Màn hình', prefix: 'MN' },
-    { name: 'Software', prefix: 'SW' }, { name: 'Printer', prefix: 'PR' }, { name: 'Projector', prefix: 'PJ' },
-    { name: 'Copier', prefix: 'CP' }, { name: 'Ipad', prefix: 'TB' }, { name: 'Server', prefix: 'SV' },
-    { name: 'Air conditioner', prefix: 'AC' }, { name: 'Electrical appliance', prefix: 'EA' },
-    { name: 'Other IT equipment', prefix: 'IT' }, { name: 'Other equipment', prefix: 'EQ' }, { name: 'Nội thất', prefix: 'NT' },
+    { name: 'Software', prefix: 'SW' }, { name: 'Laptop', prefix: 'PC' }, { name: 'Desktop', prefix: 'PC' },
+    { name: 'Ipad', prefix: 'PC' }, { name: 'Server', prefix: 'EQ' }, { name: 'Other IT equipment', prefix: 'EQ' },
+    { name: 'Printer', prefix: 'PR' }, { name: 'Printer Head', prefix: 'PR' }, { name: 'Copier', prefix: 'PR' },
+    { name: 'Projector', prefix: 'PJ' }, { name: 'Electrical appliance', prefix: 'EQ' }, { name: 'Air conditioner', prefix: 'AC' },
+    { name: 'Equipment', prefix: 'EQ' }, { name: 'Other equipment', prefix: 'EQ' },
   ],
   depts: ['S-AD', 'S-AZ', 'S-PD', 'S-PU', 'S-QC', 'S-ED', 'HCM-EC'],
   locations: ['HCM Office', 'Kho HCM'],
@@ -33,6 +44,40 @@ export const DEFAULT_SETTINGS = {
   loginNote: '',
   label: { cols: 3, rows: 8, top: 12, left: 6, gapX: 2, gapY: 0, w: 64, h: 34 },
 };
+
+// Map a raw "Group" cell to one of the categories (trim, case, known aliases).
+const CAT_ALIAS = { 'it equipment': 'Other IT equipment', 'it equipments': 'Other IT equipment', 'other it equipments': 'Other IT equipment', 'printerhead': 'Printer Head', 'air conditioners': 'Air conditioner', 'laptops': 'Laptop', 'desktops': 'Desktop', 'printers': 'Printer', 'projectors': 'Projector', 'ipads': 'Ipad' };
+export function normCategory(raw, cats) {
+  const k = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  if (!k) return '';
+  const low = k.toLowerCase();
+  const found = (cats || DEFAULT_LISTS.categories).find(c => c.name.toLowerCase() === low);
+  if (found) return found.name;
+  if (CAT_ALIAS[low]) return CAT_ALIAS[low];
+  return k;
+}
+
+/* Khấu hao theo thời gian (không có tiền): Months (allocation) + Date of using → Date of ending */
+export function addMonths(iso, n) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m || !n) return '';
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1 + Number(n), +m[3]));
+  return d.toISOString().slice(0, 10);
+}
+export const DEPR = { active: 'Còn khấu hao', done: 'Hết khấu hao', none: 'Không khấu hao', unknown: 'Chưa rõ' };
+export function depr(a) {
+  const months = Number(a.months) || 0;
+  if (!months) return { k: 'none', l: DEPR.none };
+  const end = a.dateEnd || addMonths(a.dateUse, months);
+  if (!end) return { k: 'unknown', l: DEPR.unknown };
+  const t = new Date().toISOString().slice(0, 10);
+  if (end > t) {
+    const left = Math.max(0, Math.round((Date.parse(end) - Date.parse(t)) / (864e5 * 30.44)));
+    return { k: 'active', l: DEPR.active, left, end };
+  }
+  return { k: 'done', l: DEPR.done, end };
+}
+export const deprBadge = a => { const d = depr(a); const c = { active: 'b-in_use', done: 'b-closed', none: 'b-in_stock', unknown: 'b-lost' }[d.k]; return `<span class="badge ${c}" title="${d.end ? 'Hết khấu hao ' + d.end.split('-').reverse().join('/') : ''}">${d.l}${d.k === 'active' ? ` · ${d.left} th` : ''}</span>`; };
 
 export const state = {
   backend: null, user: null, profile: null,
@@ -325,7 +370,7 @@ export async function saveAsset(a, isNew, qty = 1) {
       codes.push(code);
     }
     for (const code of codes) {
-      ops.push({ op: 'set', path: 'assets/' + docId(code), data: { ...a, code, status: 'in_stock', holderId: '', holderName: '', createdAt: nowIso(), updatedAt: nowIso(), createdBy: who().name } });
+      ops.push({ op: 'set', path: 'assets/' + docId(code), data: { holderId: '', holderName: '', ...a, code, status: a.holderName ? 'in_use' : 'in_stock', createdAt: nowIso(), updatedAt: nowIso(), createdBy: who().name } });
       ops.push(histOp(code, 'create', 'Nhập tài sản', `Vào ${a.location || 'kho'}`));
     }
     ops.push(logOp('Thêm tài sản', codes.join(', ')));

@@ -11,7 +11,7 @@ Chạy trên GitHub Pages (web tĩnh) + **Firebase** (đăng nhập + cơ sở d
 | Mục | Nội dung |
 | --- | --- |
 | Bảng điều khiển | Số tài sản theo tình trạng, việc cần xử lý (mượn quá hạn, hỏng chờ thanh lý, thất lạc, nhân viên nghỉ còn giữ tài sản, đợt kiểm kê chưa áp dụng, biên bản chưa có bản ký) |
-| Danh sách tài sản | Lọc theo tình trạng / loại / nhóm TSCĐ-CCDC / phòng ban / vị trí, thêm, nhân bản, nhập-xuất Excel, chọn nhiều để in tem hoặc cấp phát |
+| Danh sách tài sản | Cột theo FA master list; nhóm theo Site Manager / vị trí-dự án / phòng ban / nhóm tài sản / người dùng; lọc theo nhóm, Type of FA (FA/EQ/OT), tình trạng khấu hao (còn / hết / không khấu hao, tính từ Months + Date of using, không ghi tiền); nhập-xuất Excel đúng form; chọn nhiều để in tem, cấp phát, luân chuyển |
 | Hồ sơ tài sản `#/a/<mã>` | Thông tin, người đang giữ, mã QR, thao tác nhanh, lịch sử đầy đủ; ghi kết quả kiểm kê khi có đợt đang mở |
 | Cấp phát & thu hồi | Phiếu Cấp phát (BBCP), Thu hồi (BBTH), Luân chuyển (BBLC), nhiều tài sản một phiếu, in biên bản, gắn link bản đã ký |
 | Mượn trả | Cho mượn có hạn trả, cảnh báo quá hạn, nhận trả |
@@ -46,7 +46,7 @@ Gói miễn phí (Spark) đủ cho vài nghìn thiết bị. Web config không p
 1. **Cài đặt:** tên công ty, địa chỉ, mã site (`HCM`), kho mặc định, khổ tem A4.
 2. **Danh mục:** loại tài sản + tiền tố mã, phòng ban, vị trí.
 3. **Nhân viên:** thêm tay hoặc *Nhập từ Excel* (có file mẫu). Đánh dấu người *Quản lý kho*.
-4. **Tài sản:** thêm tay hoặc *Nhập từ Excel* (có file mẫu; có *Mã NV người sử dụng* thì tài sản vào *Đang sử dụng*).
+4. **Tài sản:** *Nhập từ Excel* chọn thẳng file FA master list (sheet `Data`, tiêu đề No · Group · FA Name · New code · Serial Number · Type of FA · Quantity · Status · Months · Date of using · Date of ending · Curent Location · User · Site Manager). Cột Group được gộp về 14 nhóm tài sản; dòng chưa có New code có thể để app tự cấp mã. Status: Use → Đang sử dụng, Spare → Spare / trong kho, Broken → Hỏng.
 5. **Tem QR:** chọn tài sản → In tem → chọn ô bắt đầu (dùng tiếp tờ decal in dở). In tỉ lệ 100%.
 
 ## Cấu trúc
