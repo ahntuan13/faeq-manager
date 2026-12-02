@@ -3,9 +3,9 @@ import {
   state, STATUS, STATUS_COLOR, ROLES, GROUPS, AUDIT_RES, DEFAULT_LISTS, DEFAULT_SETTINGS, can, h, fmtDate, fmtDateTime, today, match, sortBy,
   initials, statusBadge, empById, assetByCode, activeAssets, heldBy, icon, toast, errMsg, confirmBox, openDrawer, val, field, inp, sel, combo,
   empSel, exportXlsx, readXlsx, pickFile, logOp, histOp, nowIso, docId, genId, qrDataUrl, assetUrl, pad,
-  keepFocus, GROUP_LABEL, depr, addMonths,
+  keepFocus, GROUP_LABEL, depr, addMonths, norm,
 } from './core.js';
-import { printAudit, printHolding, TEMPLATE_KINDS, DEFAULT_TEMPLATES, TEMPLATE_LABELS, TEMPLATE_MULTI, tpl, printMove } from './print.js';
+import { printAudit, printHolding, TEMPLATE_KINDS, DEFAULT_TEMPLATES, TEMPLATE_LABELS, TEMPLATE_MULTI, EXCEL_FORMS, tpl, printMove } from './print.js';
 import { ui, labelDialog, moveForm, empLink } from './pages-ops.js';
 
 const U = (k, d) => (ui[k] = ui[k] || d);
@@ -210,21 +210,52 @@ function empDrawer(e) {
 }
 function importEmployees() {
   openDrawer({
-    title: 'Nhập nhân viên từ Excel', sub: 'Dòng đầu là tiêu đề cột',
-    html: `<div class="notice">Cột bắt buộc: <b>Mã NV</b>, <b>Họ tên</b>. Mã đã có sẽ được cập nhật thông tin.</div><button class="btn" type="button" data-tpl>${icon('down')}Tải file mẫu</button><div style="margin-top:14px"><button class="btn pri" type="button" data-pick>${icon('up')}Chọn file Excel…</button></div><div data-out style="margin-top:12px"></div>`,
+    title: 'Nhập nhân viên từ Excel', sub: 'Vd file danh sách email: cột “Mã nhân viên”, “Họ và tên”',
+    html: `<div class="notice">App tự tìm dòng tiêu đề. Lấy <b>Mã nhân viên</b> và <b>Họ và tên</b>; mã đã có thì cập nhật họ tên. Có thể lấy thêm Mã phòng ban, Email nếu file có.</div>
+      <label class="check"><input type="checkbox" data-more><span>Lấy thêm <b>Mã phòng ban</b> và <b>Email</b></span></label>
+      <div style="display:flex;gap:8px"><button class="btn pri" type="button" data-pick>${icon('up')}Chọn file Excel…</button><button class="btn" type="button" data-tpl>${icon('down')}Tải file mẫu</button></div><div data-out style="margin-top:12px"></div>`,
     onMount(root, close) {
-      root.querySelector('[data-tpl]').onclick = () => exportXlsx('mau-nhap-nhan-vien.xlsx', [{ 'Mã NV': 'NV001', 'Họ tên': 'Nguyễn Văn A', 'Phòng ban': 'S-AD', 'Chức vụ': 'Nhân viên', 'Điện thoại': '', 'Email': '', 'Quản lý kho (x)': '', 'Đang làm (x)': 'x' }]);
+      root.querySelector('[data-tpl]').onclick = () => exportXlsx('mau-nhap-nhan-vien.xlsx', [{ 'Mã nhân viên': 'H20101', 'Họ và tên': 'Nguyễn Văn A', 'Mã Phòng ban': 'H_GA', 'Email công ty': '' }]);
       root.querySelector('[data-pick]').onclick = async () => {
         const f = await pickFile(); if (!f) return;
         const out = root.querySelector('[data-out]');
         try {
-          const raw = await readXlsx(f);
-          const get = (r, l) => { const k = Object.keys(r).find(x => x.trim().toLowerCase().startsWith(l.split(' (')[0].toLowerCase())); return k ? String(r[k]).trim() : ''; };
-          const rows = raw.map(r => Object.fromEntries(EMP_COLS.map(([k, l]) => [k, get(r, l)]))).filter(r => r.code && r.name && !r.code.includes('/'));
-          rows.forEach(r => { r.isKeeper = /x|1|có|yes/i.test(r.isKeeper); r.active = r.active === '' ? true : /x|1|có|yes/i.test(r.active); });
-          out.innerHTML = `<div class="notice">${rows.length} nhân viên hợp lệ (${rows.filter(r => empById(docId(r.code))).length} đã có, sẽ cập nhật).</div>${rows.length ? '<button class="btn pri" type="button" data-go>Nhập</button>' : ''}`;
-          const b = out.querySelector('[data-go]');
-          if (b) b.onclick = async () => { b.disabled = true; try { await B().commit(rows.map(r => ({ op: 'merge', path: 'employees/' + docId(r.code), data: { ...r, updatedAt: nowIso() } })).concat([logOp('Nhập Excel nhân viên', rows.length + ' người')])); toast(`Đã nhập ${rows.length} nhân viên`); close(); } catch (e) { toast(errMsg(e), true); b.disabled = false; } };
+          const aoa = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => { try { const wb = XLSX.read(fr.result, { type: 'array' }); const sh = wb.SheetNames.map(n => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '' })); res(sh); } catch (e) { rej(e); } }; fr.onerror = rej; fr.readAsArrayBuffer(f); });
+          const k = c => norm(String(c ?? '')).replace(/\s+/g, ' ').trim();
+          let rows = [];
+          for (const sheet of aoa) {
+            const hi = sheet.findIndex(r => r && r.some(c => /^(ma nhan vien|ma nv|staff code|employee code)$/.test(k(c))) && r.some(c => /^(ho va ten|ho ten|full name|name)$/.test(k(c))));
+            if (hi < 0) continue;
+            const hd = sheet[hi].map(k);
+            const ix = (...n) => hd.findIndex(x => n.includes(x));
+            const iC = ix('ma nhan vien', 'ma nv', 'staff code', 'employee code'), iN = ix('ho va ten', 'ho ten', 'full name', 'name'), iD = ix('ma phong ban', 'phong ban', 'dept', 'dept. code'), iE = ix('email cong ty', 'email');
+            const more = root.querySelector('[data-more]').checked;
+            for (const r of sheet.slice(hi + 1)) {
+              const code = String(r[iC] ?? '').trim(), name = String(r[iN] ?? '').replace(/\s+/g, ' ').trim();
+              if (!code || !name || code.includes('/')) continue;
+              const o = { code, name };
+              if (more && iD >= 0 && r[iD]) o.dept = String(r[iD]).trim();
+              if (more && iE >= 0 && r[iE]) o.email = String(r[iE]).trim();
+              rows.push(o);
+            }
+            break;
+          }
+          const seen = new Set(); rows = rows.filter(r => !seen.has(r.code) && seen.add(r.code));
+          if (!rows.length) { out.innerHTML = '<div class="notice warn">Không thấy cột “Mã nhân viên” và “Họ và tên”.</div>'; return; }
+          const upd = rows.filter(r => empById(docId(r.code))).length;
+          out.innerHTML = `<div class="notice"><b>${rows.length}</b> nhân viên (${rows.length - upd} mới, ${upd} đã có sẽ cập nhật). Vd: ${rows.slice(0, 3).map(r => h(r.code + ' – ' + r.name)).join(', ')}</div><button class="btn pri" type="button" data-go>Nhập ${rows.length} nhân viên</button>`;
+          out.querySelector('[data-go]').onclick = async e => {
+            const b = e.currentTarget; b.disabled = true;
+            try {
+              await B().commit(rows.map(r => ({ op: 'merge', path: 'employees/' + docId(r.code), data: { ...r, ...(empById(docId(r.code)) ? {} : { active: true, isKeeper: false }), updatedAt: nowIso() } })).concat([logOp('Nhập Excel nhân viên', rows.length + ' người')]));
+              // link assets whose User (text) matches exactly one employee name (accents ignored)
+              const byName = {};
+              rows.forEach(r => { const k = norm(r.name).replace(/\s+/g, ' ').trim(); (byName[k] = byName[k] || []).push(r); });
+              const link = state.assets.filter(a => a.holderName && !a.holderId).map(a => [a, byName[norm(a.holderName).replace(/\s+/g, ' ').trim()]]).filter(([, m]) => m && m.length === 1);
+              if (link.length) await B().commit(link.map(([a, m]) => ({ op: 'merge', path: 'assets/' + docId(a.code), data: { holderId: docId(m[0].code), ...(m[0].dept && !a.dept ? { dept: m[0].dept } : {}) } })));
+              toast(`Đã nhập ${rows.length} nhân viên${link.length ? `, nối ${link.length} tài sản với người dùng` : ''}`); close();
+            } catch (er) { toast(errMsg(er), true); b.disabled = false; }
+          };
         } catch (e) { out.innerHTML = `<div class="notice warn">Không đọc được file: ${h(errMsg(e))}</div>`; }
       };
     },
@@ -311,16 +342,18 @@ export function pageTemplates(el) {
   const st = U('tpl', { kind: 'issue' });
   const rr = () => keepFocus(() => pageTemplates(el));
   const t = tpl(st.kind);
-  const keys = Object.keys(DEFAULT_TEMPLATES[st.kind]).filter(k => TEMPLATE_LABELS[k]);
+  const excel = EXCEL_FORMS[st.kind];
+  const keys = excel ? [] : Object.keys(DEFAULT_TEMPLATES[st.kind]).filter(k => TEMPLATE_LABELS[k]);
   const vars = { audit: '{ngayChu} {congTy} {soDot} {kyBaoCao} {nguoiKiem} {tomTat}', holding: '{ngayChu} {congTy} {soLuong} {nhanVien} {boPhan}' };
   const notes = {
-    issue: 'In 1 thẻ cho mỗi thiết bị khi Cấp phát. Thông tin người nhận, máy, phần mềm lấy từ phiếu cấp phát.',
-    transfer: 'Dùng cho Luân chuyển (phần BORROW/ TRANSFER) và Thu hồi (phần RETURN TO GA/EC). In 1 memo cho mỗi thiết bị.',
-    dispose: 'Bảng thanh lý A4 ngang; cột Original cost để trống vì app không ghi tiền. Ô chữ ký: “Dòng 1 / Dòng 2”, ngăn cách các ô bằng |.',
+    issue: 'In 1 thẻ cho mỗi thiết bị khi Cấp phát; ô “PC (Laptop, Desktop)” / “Other Equipment” tự chọn theo nhóm tài sản.',
+    transfer: 'Dùng cho Luân chuyển (khối BORROW/ TRANSFER, chọn Rotation) và Thu hồi (khối RETURN TO GA/EC, chọn Borrow/Return). In 1 memo cho mỗi thiết bị.',
+    dispose: 'A4 ngang, 19 dòng như file gốc (nhiều hơn thì tự thêm dòng); cột Original cost để trống vì app không ghi tiền.',
   };
-  el.innerHTML = pageHead('Hệ thống', 'Mẫu biên bản', 'Theo biểu mẫu ISO đang dùng. Sửa chữ cố định trên mẫu; dữ liệu phiếu tự điền khi in.', `<button class="btn" data-x="reset">${icon('refresh')}Khôi phục mặc định</button><button class="btn" data-x="preview">${icon('print')}Xem thử</button><button class="btn pri" data-x="save">${icon('check')}Lưu mẫu</button>`) +
+  el.innerHTML = pageHead('Hệ thống', 'Mẫu biên bản', 'Cấp phát, luân chuyển, thanh lý in theo đúng file Excel ISO; dữ liệu phiếu tự điền vào ô.', `${excel ? '' : `<button class="btn" data-x="reset">${icon('refresh')}Khôi phục mặc định</button>`}<button class="btn${excel ? ' pri' : ''}" data-x="preview">${icon('print')}Xem thử</button>${excel ? '' : `<button class="btn pri" data-x="save">${icon('check')}Lưu mẫu</button>`}`) +
     tabsHtml(Object.entries(TEMPLATE_KINDS).map(([k, l]) => ({ k, l })), st.kind) +
-    `${notes[st.kind] ? `<div class="notice">${notes[st.kind]}</div>` : ''}<div class="card"><form class="bd" data-form>
+    (excel ? `<div class="notice"><b>${h(excel)}</b> — dựng nguyên từ file Excel ISO (độ rộng cột, chiều cao hàng, ô gộp, viền, màu, cỡ chữ, logo header, footer). ${notes[st.kind] || ''}<br>Muốn đổi mẫu: gửi file Excel mới để cập nhật lại.</div>` : '') +
+    `${!excel && notes[st.kind] ? `<div class="notice">${notes[st.kind]}</div>` : ''}<div class="card${excel ? ' hidden' : ''}"><form class="bd" data-form>
       ${keys.map(k => field(TEMPLATE_LABELS[k], TEMPLATE_MULTI.includes(k) && k !== 'signs' ? `<textarea name="${k}" rows="${k === 'noted' || k === 'terms' ? 5 : 3}">${h(t[k])}</textarea>` : inp(k, t[k]))).join('')}
       ${vars[st.kind] ? `<div class="small muted">Biến dùng được: <span class="mono">${vars[st.kind]}</span></div>` : ''}</form></div>`;
   el.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { st.kind = b.dataset.tab; rr(); });

@@ -1,9 +1,11 @@
 // Printable documents (biên bản) and A4 QR label sheets, opened in a new window.
 import { state, h, fmtDate, STATUS, AUDIT_RES, assetUrl, qrSvg, toast, norm } from './core.js';
+import { renderSheet, pages, FORM_CSS, pageCss } from './form-render.js';
 
 export const TEMPLATE_KINDS = {
   issue: 'Cấp phát · IT Equipment Delivery Card', transfer: 'Luân chuyển / Thu hồi · Hand-over Memo', dispose: 'Thanh lý · BR-03-F15', audit: 'Kiểm kê', holding: 'Tài sản đang giữ',
 };
+export const EXCEL_FORMS = { issue: 'GA-IT-A10-1 · Delivery HCM', transfer: 'Hand-over Memo · TRANFER HCM', dispose: 'BR-03-F15' };
 // Field labels for the template editor (keys not listed are hidden)
 export const TEMPLATE_LABELS = {
   company: 'Tên công ty (dòng đầu)', formCode: 'Mã biểu mẫu ISO', issued: 'Issued', revision: 'Revision', title: 'Tiêu đề',
@@ -17,7 +19,7 @@ export const TEMPLATE_MULTI = ['softwareTypes', 'commitment', 'noted', 'terms', 
 export const DEFAULT_TEMPLATES = {
   issue: {
     company: 'TAIKISHA VIETNAM ENGINEERING INC.', formCode: 'GA-IT-A10-1', issued: '31/12/2021', revision: '2024', title: 'IT EQUIPMENT DELIVERY CARD',
-    location: 'Hochiminh', domainGroup: 'AzureAD', domainName: 'taikisha-vn.com',
+    location: 'Hochiminh', domainGroup: 'AzueAD', domainName: 'taikisha-vn.com',
     softwareTypes: 'Windows\nMS Office\nAutoCAD\nPDF soft\nOther',
     commitment: 'I (user) hereby confirm to receive the Equipment as described above.\nand I commit to keep & protect it from Illegal softwares & I will use the Equipment under company regulations & IT regulations.',
     handoverTitle: 'IT Officer', handoverName: 'Do Anh Tuan',
@@ -96,129 +98,97 @@ function person(label, name, title, dept) {
 const termsHtml = t => { const lines = String(t.terms || '').split('\n').map(x => x.trim()).filter(Boolean); return lines.length ? `<ol>${lines.map(l => `<li>${h(l)}</li>`).join('')}</ol>` : ''; };
 
 const dmy = iso => fmtDate(iso) || '';
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const ymd = iso => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? [+m[1], +m[2], +m[3]] : null; };
+const dMmmYy = iso => { const d = ymd(iso); return d ? `${d[2]}-${MON[d[1] - 1]}-${String(d[0]).slice(2)}` : ''; };
+const longDate = iso => { const d = ymd(iso); return d ? `${MONTH[d[1] - 1]} ${d[2]}, ${d[0]}` : ''; };
 const lines = t => String(t || '').split('\n').map(x => x.trim()).filter(Boolean);
-const FORM_CSS = `
-@page{size:A4;margin:10mm}
-body{font-family:Arial,Helvetica,sans-serif;font-size:10pt;color:#000;margin:0}
-@media screen{body{max-width:820px;margin:20px auto;padding:0 20px;background:#eee}.sheet{background:#fff;padding:12mm;box-shadow:0 2px 10px rgba(0,0,0,.15);margin-bottom:20px}}
-.sheet{page-break-after:always}.sheet:last-child{page-break-after:auto}
-table{border-collapse:collapse;width:100%}
-td,th{vertical-align:middle}
-.b{font-weight:bold}.c{text-align:center}.r{text-align:right}
-.bx td,.bx th{border:1px solid #000;padding:4px 6px}
-.sec{font-weight:bold;margin:12px 0 6px}
-.fill{border-bottom:1px dotted #000;min-height:16px;padding:1px 4px}
-.toolbar{position:fixed;top:8px;right:8px;font-family:system-ui;font-size:13px;z-index:9}
-.toolbar button{padding:6px 14px;border-radius:8px;border:0;background:#6D54E0;color:#fff;cursor:pointer}
-@media print{.toolbar{display:none}body{background:#fff}}
-`;
-function openForm(title, sheets, css = FORM_CSS) {
+
+function openPages(title, key, body) {
   const w = window.open('', '_blank');
   if (!w) { toast('Trình duyệt chặn cửa sổ in. Cho phép popup cho trang này rồi thử lại.', true); return; }
-  w.document.write(`<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><title>${h(title)}</title><style>${css}</style></head><body><div class="toolbar"><button onclick="window.print()">In / Lưu PDF</button></div>${sheets.map(x => `<div class="sheet">${x}</div>`).join('')}</body></html>`);
+  w.document.write(`<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><title>${h(title)}</title><style>${pageCss(key)}${FORM_CSS}</style></head><body><div class="toolbar">Khổ A4 ${key === 'dispose' ? 'ngang' : 'dọc'}, in tỉ lệ 100% &nbsp;<button onclick="window.print()">In / Lưu PDF</button></div>${body}</body></html>`);
   w.document.close();
 }
 
-/* ---- Cấp phát: IT EQUIPMENT DELIVERY CARD (GA-IT-A10-1), một thẻ cho mỗi thiết bị ---- */
 export function printMove(rec) {
   if (rec.kind === 'issue') return printDeliveryCards(rec);
   return printHandoverMemo(rec);
 }
+const isPC = it => /laptop|desktop|ipad|pc|computer|server/i.test(`${it.category} ${it.name}`);
+
+/* ---- Cấp phát: IT EQUIPMENT DELIVERY CARD (GA-IT-A10-1) — layout from the Excel file, one card per item ---- */
 export function printDeliveryCards(rec) {
-  const t = tpl('issue');
   const c = rec.card || {};
   const emp = (state.employees || []).find(e => e.id === rec.toId) || {};
-  const types = lines(t.softwareTypes).slice(0, 8);
   const sw = c.software || {};
-  const lbl = (l, v, span = 1) => `<td class="b r" style="padding-right:3px">${h(l)}</td><td colspan="${span}"><div class="fill" style="overflow-wrap:anywhere">${h(v ?? '')}</div></td>`;
-  const sheets = rec.items.map(it => `
-  <table><tr><td class="b" style="font-size:14pt">${h(t.company)}</td><td style="width:140px"><table class="bx" style="font-size:9pt"><tr><td colspan="2" class="b c">${h(t.formCode)}</td></tr><tr><td class="r">Issued:</td><td class="c">${h(t.issued)}</td></tr><tr><td class="r">Revision:</td><td class="c">${h(t.revision)}</td></tr></table></td></tr>
-  <tr><td colspan="2" class="b c" style="font-size:18pt;padding:6px 0 4px">${h(t.title)}</td></tr></table>
-  <div class="sec">DELIVERY FOR</div><div class="fill" style="min-height:34px;border:1px solid #000;padding:6px">${h(c.deliveryFor || rec.reason || '')}</div>
-  <div class="sec">USER &amp; DEPT. INFORMATION</div>
-  <table style="table-layout:fixed;font-size:9pt"><colgroup><col style="width:12%"><col style="width:13%"><col style="width:12%"><col style="width:13%"><col style="width:12%"><col style="width:13%"><col style="width:12%"><col style="width:13%"></colgroup>
-   <tr>${lbl('Date :', dmy(rec.date))}${lbl('Dept. code :', rec.toDept || rec.dept)}${lbl('Location :', c.location || t.location)}${lbl('Hand Over No. :', rec.no)}</tr>
-   <tr><td colspan="8" style="height:6px"></td></tr>
-   <tr>${lbl('Full name :', rec.toName)}${lbl('Staff code :', emp.code || rec.toId)}${lbl('Job title code :', c.jobTitle || emp.title || '')}${lbl('Level (if any) :', c.level || '')}</tr></table>
-  <div class="sec">PC SPECIFICATIONS</div>
-  <table style="table-layout:fixed;font-size:9pt"><colgroup><col style="width:12%"><col style="width:13%"><col style="width:12%"><col style="width:13%"><col style="width:12%"><col style="width:13%"><col style="width:12%"><col style="width:13%"></colgroup>
-   <tr>${lbl('Type :', it.category)}${lbl('Warranty (m) :', c.warranty || '')}${lbl('Form date :', dmy(it.dateUse || rec.date))}${lbl('Domain or Group :', c.domainGroup || t.domainGroup)}</tr>
-   <tr><td colspan="6"></td>${lbl('Domain or Group name :', c.domainName || t.domainName)}</tr>
-   <tr>${lbl('PC model :', [it.brand, it.model].filter(Boolean).join(' ') || it.name, 3)}${lbl('Serial No. :', it.serial)}${lbl('PC code :', it.code)}</tr>
-   <tr><td colspan="8" style="height:6px"></td></tr>
-   <tr>${lbl('PC name :', c.pcName || '', 3)}${lbl('Configuation:', c.config || '', 3)}</tr></table>
-  <div class="sec">SOFTWARE INFORMATION</div>
-  <table class="bx"><tr><th style="width:50px">No.</th><th style="width:28%">Software type</th><th>Software name</th></tr>
-   ${Array.from({ length: 8 }, (_, i) => `<tr><td class="c">${i + 1}</td><td>${h(types[i] || '')}</td><td class="c">${h(sw[types[i]] || '')}</td></tr>`).join('')}</table>
-  <div class="sec">ATTACHED DOCS &amp; RECOMMEND FROM IT DEPT. (If any)</div>
-  <table><tr>${lbl('Documentations', c.docs || '')}</tr><tr>${lbl('Other recommend', c.recommend || '')}</tr></table>
-  <div class="sec">CONCLUTION BY USER</div><div style="border-bottom:1px solid #000;height:28px"></div>
-  <div class="sec">USER COMMITMENT</div>${lines(t.commitment).map(l => `<div class="b" style="margin-left:24px">${h(l)}</div>`).join('')}
-  <table style="margin-top:16px;table-layout:fixed"><tr><td style="width:40%"></td><td class="b c">HANDOVER</td><td class="b c" colspan="2">RECEIVER</td></tr>
-   <tr><td></td><td class="b c">${h(t.handoverTitle)}</td><td class="b c">(Or) User</td><td class="b c">(Or) Secretary</td></tr>
-   <tr style="height:70px"><td></td><td class="b c" style="vertical-align:bottom">${h(rec.fromName || t.handoverName)}</td><td class="b c" style="vertical-align:bottom">${h(rec.toName)}</td><td class="b c" style="vertical-align:bottom">${h(c.secretary || '')}</td></tr>
-   <tr><td></td><td class="c">Date: ${dmy(rec.date)}</td><td class="c">Date: ${dmy(rec.date)}</td><td class="c">Date: ………</td></tr></table>`);
-  openForm(rec.no, sheets);
+  const types = ['Windows', 'MS Office', 'AutoCAD', 'PDF soft', 'Other'];
+  const extraTypes = Object.keys(sw).filter(t => !types.includes(t)).slice(0, 3);
+  const sheets = rec.items.map(it => {
+    const v = {
+      F13: longDate(rec.date), L13: rec.toDept || rec.dept || emp.dept || '', S13: c.location || 'Hochiminh', Y13: rec.no,
+      F15: rec.toName || '', L15: emp.code || rec.toId || '', S15: c.jobTitle || emp.title || '', Y15: c.level || '',
+      F20: it.category || '', J20: c.warranty || '', M20: dmy(it.dateUse), S20: c.domainGroup || 'AzueAD', Y20: c.domainName || 'taikisha-vn.com',
+      F22: [it.brand, it.model].filter(Boolean).join(' ') || it.name, L22: it.serial || '', S22: it.code,
+      F24: c.pcName || '', S24: c.config || '',
+      F43: c.docs || '', F45: c.recommend || '',
+      Q57: rec.fromName || 'Do Anh Tuan', U57: rec.toName || '', Y57: c.secretary || '',
+      R59: dMmmYy(rec.date), V59: dMmmYy(rec.date), Z59: c.secretary ? dMmmYy(rec.date) : '',
+    };
+    types.forEach((t, i) => { v['G' + (32 + i)] = sw[t] || ''; });
+    extraTypes.forEach((t, i) => { v['C' + (37 + i)] = t; v['G' + (37 + i)] = sw[t] || ''; });
+    return renderSheet('issue', v, { option: isPC(it) ? 'PC (Laptop, Desktop)' : 'Other Equipment' });
+  });
+  openPages(rec.no, 'issue', pages('issue', sheets));
 }
 
-/* ---- Luân chuyển / Thu hồi: FIXED ASSET & EQUIPMENT HAND-OVER MEMO, một memo cho mỗi thiết bị ---- */
+/* ---- Luân chuyển / Thu hồi: FIXED ASSET & EQUIPMENT HAND-OVER MEMO — layout from the Excel file, one memo per item ---- */
 export function printHandoverMemo(rec) {
-  const t = tpl('transfer');
   const m = rec.memo || {};
-  const signs = String(t.signs || '').split('|').map(x => x.trim());
   const ret = rec.kind === 'return';
   const sheets = rec.items.map(it => {
     const o = it.old || { location: it.prevLocation, holderName: it.prevHolder, siteManager: it.prevSiteManager, job: it.prevJob };
-    const n = ret ? { location: rec.location || 'GA / EC', holderName: rec.toName } : (it.new || { location: rec.location, holderName: rec.toName, siteManager: rec.siteManager, job: rec.job });
-    const from = [o.holderName, o.location].filter(Boolean).join(' – ');
-    const to = [n.holderName, n.location].filter(Boolean).join(' – ');
-    const signBlock = (title, active) => `<div class="b" style="margin-top:12px">${title}</div>
-      <table style="table-layout:fixed;margin-top:4px"><tr>${signs.map((s, i) => `<td class="b" style="${i === 2 ? 'padding-left:20px' : ''}">${h(s)}${i === 2 ? `<div style="font-weight:bold;font-size:9pt">${h(t.checkNote)}</div>` : ''}</td>`).join('')}</tr>
-      <tr style="height:60px"><td></td><td></td><td></td></tr>
-      <tr>${[active ? o.holderName : '', active ? (m.secretary || '') : '', active ? (ret ? rec.toName : n.holderName) : ''].map(x => `<td>NAME: <span class="b">${h(x)}</span></td>`).join('')}</tr>
-      <tr>${[0, 1, 2].map(() => `<td>DATE: ${active ? dmy(rec.date) : ''}</td>`).join('')}</tr></table>`;
-    return `<div style="border:2px solid #000;padding:10px;text-align:center;font-weight:bold;font-size:16pt">${h(t.title)}</div>
-    <table style="margin-top:12px;table-layout:fixed"><colgroup><col style="width:14%"><col style="width:36%"><col style="width:14%"><col style="width:36%"></colgroup>
-     <tr><td class="r">Attn. :</td><td><div class="fill c">${h(m.attn || n.holderName || '')}</div></td><td class="r">Date:</td><td><div class="fill">${dmy(rec.date)}</div></td></tr>
-     <tr><td class="r">Project :</td><td><div class="fill c">${h(m.project || n.location || '')}</div></td><td class="r">Item Name :</td><td><div class="fill">${h(it.name)}</div></td></tr>
-     <tr><td class="r">Job no :</td><td><div class="fill c">${h(m.jobNo || n.job || '')}</div></td><td class="r">Site Manager :</td><td><div class="fill">${h(n.siteManager || '')}</div></td></tr></table>
-    <table style="margin-top:12px;table-layout:fixed"><colgroup><col style="width:14%"><col style="width:36%"><col style="width:50%"></colgroup>
-     <tr><td>From: </td><td><div class="fill">${h(from)}</div></td><td style="padding-left:12px">To: <span class="fill" style="display:inline-block;min-width:70%">${h(to)}</span></td></tr></table>
-    <table style="margin-top:10px;table-layout:fixed"><colgroup><col style="width:24%"><col style="width:30%"><col style="width:4%"><col style="width:42%"></colgroup>
-     <tr><td colspan="2"></td><td></td><td><span style="font-size:9pt">PICTURE EQUIPMENT</span><span style="float:right;font-size:9pt">Quantity: <b>${h(it.qty || 1)}</b></span></td></tr>
-     ${[['OCCUPPIED DAYS', m.occupiedDays || ''], ['ITEM CODE', it.code], ['MANUFACTURER', it.brand || ''], ['MODEL NO.', it.model || ''], ['SERIAL NO.', it.serial || ''], ['CERTIFICATE NO.', m.certificateNo || '']].map(([k, v], i) => `<tr><td class="bx" style="border:1px solid #000;padding:5px">${k}</td><td style="border:1px solid #000;padding:5px;text-align:center">${h(v)}</td><td></td>${i === 0 ? `<td rowspan="6" style="border:1px solid #000"></td>` : ''}</tr>`).join('')}</table>
-    <table style="margin-top:10px;table-layout:fixed"><colgroup><col style="width:54%"><col style="width:4%"><col style="width:42%"></colgroup>
-     <tr><td class="b">ACCESSORIES or SPEC</td><td></td><td>Remarks</td></tr>
-     <tr><td style="border:1px solid #000;height:50px;vertical-align:top;padding:4px">${h(m.accessories || '')}</td><td></td><td style="border:1px solid #000;vertical-align:top;padding:4px;text-align:center">${h(m.remarks || (ret ? 'Return to ' + (rec.location || 'GA/EC') : to ? 'Transfer to ' + (n.holderName || n.location) : ''))}</td></tr>
-     <tr><td class="b" style="padding-top:8px">PURPOSE of TRANSFER</td><td></td><td></td></tr>
-     <tr><td style="border:1px solid #000;height:30px;padding:4px">${h(m.purpose || rec.reason || '')}</td><td></td><td></td></tr></table>
-    ${signBlock('BORROW/ TRANSFER', !ret)}${signBlock('RETURN TO GA/EC', ret)}
-    <div class="b" style="margin-top:14px">NOTED:</div>${lines(t.noted).map(l => `<div style="font-size:9pt;margin-left:16px">${h(l)}</div>`).join('')}`;
+    const n = ret ? { location: rec.location || 'GA / EC', holderName: rec.toName, job: '' } : (it.new || { location: rec.location, holderName: rec.toName, siteManager: rec.siteManager, job: rec.job });
+    const emp = (state.employees || []).find(e => e.name && e.name === (m.attn || n.holderName)) || {};
+    const remarks = [m.remarks || (ret ? `Return to ${rec.location || 'GA/EC'}` : n.holderName ? `Transfer to ${n.holderName}` : n.location ? `Transfer to ${n.location}` : ''), m.purpose || rec.reason || ''].filter(Boolean).join('\n');
+    const v = {
+      B8: emp.code || '', C9: m.attn || n.holderName || '', J9: dMmmYy(rec.date), C10: m.project || n.location || '', J10: it.name, C11: m.jobNo || n.job || '',
+      C14: [o.holderName, o.location].filter(Boolean).join(' – '), F14: [n.holderName, n.location].filter(Boolean).join(' – '), M14: it.qty || '1',
+      E16: m.occupiedDays || '', E17: it.code, E18: it.brand || '', E19: it.model || '', E20: it.serial || '', E21: m.certificateNo || '',
+      B23: m.accessories || '', J26: remarks,
+    };
+    const blk = ret ? { name: 41, date: 42 } : { name: 33, date: 34 };
+    v['C' + blk.name] = o.holderName || '';
+    v['H' + blk.name] = m.secretary || '';
+    v['L' + blk.name] = ret ? (rec.toName || '') : (n.holderName || '');
+    v['C' + blk.date] = v['H' + blk.date] = v['L' + blk.date] = dMmmYy(rec.date);
+    if (!m.secretary) v['H' + blk.date] = '';
+    return renderSheet('transfer', v, { option: m.type || (ret ? 'Borrow/Return' : 'Rotation') });
   });
-  openForm(rec.no, sheets);
+  openPages(rec.no, 'transfer', pages('transfer', sheets));
 }
 
-/* ---- Thanh lý: LIST OF NO USE & BROKEN FIXED ASSET/ EQUIPMENT (BR-03-F15), A4 ngang ---- */
+/* ---- Thanh lý: LIST OF NO USE & BROKEN FIXED ASSET/ EQUIPMENT (BR-03-F15) — 19 lines per sheet like the Excel file ---- */
 export function printDisposal(rec) {
-  const t = tpl('dispose');
   const method = norm(rec.method);
   const sell = /ban|sell/.test(method), discard = /huy|discard|bo/.test(method);
   const st = it => ({ broken: 'Broken', lost: 'Lost', in_stock: 'No use', in_use: 'No use' }[it.prevStatus] || '');
-  const rows = rec.items.map((it, i) => `<tr><td class="c">${i + 1}</td><td>${h(it.name)}</td><td class="c">${h(it.code)}</td><td class="c">${h(it.qty || 1)}</td><td>${h([it.brand, it.supplier].filter(Boolean).join(' / '))}</td><td></td><td class="c">${dmy(it.dateUse)}</td><td class="c">${dmy(it.dateEnd)}</td><td class="c">${dmy(it.brokenAt)}</td><td>${h([it.holderName, it.location].filter(Boolean).join(' / '))}</td><td class="c">${st(it)}</td><td class="c">${sell ? h(it.qty || 1) : ''}</td><td class="c">${discard ? h(it.qty || 1) : ''}</td><td>${h(!sell && !discard ? rec.method + (rec.reason ? ' – ' + rec.reason : '') : rec.reason)}</td></tr>`);
-  const blanks = Math.max(0, 19 - rows.length);
-  const q = rec.items.reduce((s, it) => s + (parseFloat(it.qty) || 1), 0);
-  const signs = String(t.signs || '').split('|').map(x => x.split(/\s+\/\s+/).map(y => y.trim()));
-  const css = FORM_CSS.replace('@page{size:A4;margin:10mm}', '@page{size:A4 landscape;margin:8mm}').replace('max-width:820px', 'max-width:1150px');
-  const sheet = `<div class="c b" style="font-size:18pt;margin-bottom:8px">${h(t.title)}</div>
-  <div style="display:flex;justify-content:space-between;font-size:11pt"><div><b>Date:</b> ${dmy(rec.date)} &nbsp;&nbsp; <b>Department:</b> ${h(rec.dept || '')}</div><div class="b">${h(t.formCode)}</div></div>
-  <table class="bx" style="margin-top:8px;font-size:9pt"><thead><tr><th rowspan="2">No</th><th rowspan="2" style="width:17%">Name of FA/ EQ</th><th rowspan="2">FA/EQ code</th><th rowspan="2">Q'ty</th><th rowspan="2">Brand/ Supplier</th><th rowspan="2">Original cost<br>(VND)</th><th rowspan="2">Buying date</th><th rowspan="2">Ending depreciation date</th><th rowspan="2">Broken date</th><th rowspan="2">User/ Site</th><th rowspan="2">FA/ EQ status</th><th colspan="3">Suggestion of diposal</th></tr><tr><th>Sell out</th><th>Discard</th><th>Remark</th></tr></thead>
-  <tbody>${rows.join('')}${'<tr>' + '<td>&nbsp;</td>'.repeat(14) + '</tr>'}${('<tr>' + '<td>&nbsp;</td>'.repeat(14) + '</tr>').repeat(Math.max(0, blanks - 1))}
-  <tr class="b"><td></td><td class="c">TOTAL</td><td></td><td class="c">${q}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td class="c">${sell ? q : ''}</td><td class="c">${discard ? q : ''}</td><td></td></tr></tbody></table>
-  <table style="margin-top:14px;table-layout:fixed;font-size:11pt"><tr><td style="width:40%"></td>${signs.map(s => `<td class="b c">${h(s[0] || '')}</td>`).join('')}</tr>
-   <tr><td></td>${signs.map(s => `<td class="b c">${h(s[1] || '')}</td>`).join('')}</tr><tr style="height:70px"><td></td>${signs.map(() => '<td></td>').join('')}</tr>
-   <tr><td></td>${signs.map(() => '<td>Date:</td>').join('')}</tr></table>
-  ${rec.decisionNo ? `<div style="font-size:9pt;margin-top:6px">Ref: ${h(rec.no)} · QĐ ${h(rec.decisionNo)}</div>` : ''}`;
-  openForm(rec.no, [sheet], css);
+  const items = rec.items;
+  const extra = Math.max(0, items.length - 19);
+  const v = { C3: dmy(rec.date), C4: rec.dept || '' };
+  items.forEach((it, i) => {
+    const r = 8 + i, q = it.qty || '1';
+    Object.assign(v, {
+      ['A' + r]: String(i + 1), ['B' + r]: it.name, ['C' + r]: it.code, ['D' + r]: q, ['E' + r]: [it.brand, it.supplier].filter(Boolean).join(' / '), ['F' + r]: '',
+      ['G' + r]: dMmmYy(it.dateUse), ['H' + r]: dMmmYy(it.dateEnd), ['I' + r]: dMmmYy(it.brokenAt), ['J' + r]: [it.holderName, it.location].filter(Boolean).join(' / '),
+      ['K' + r]: st(it), ['L' + r]: sell ? q : '', ['M' + r]: discard ? q : '', ['N' + r]: !sell && !discard ? [rec.method, rec.reason].filter(Boolean).join(' – ') : rec.reason || '',
+    });
+  });
+  const tr = 27 + extra;
+  const qty = items.reduce((s, it) => s + (parseFloat(it.qty) || 1), 0);
+  Object.assign(v, { ['D' + tr]: String(qty), ['F' + tr]: '-', ['L' + tr]: sell ? String(qty) : '0', ['M' + tr]: discard ? String(qty) : '0' });
+  openPages(rec.no, 'dispose', pages('dispose', [renderSheet('dispose', v, { dupRow: 26, extraRows: extra })]));
 }
 
 export function printAudit(audit) {
