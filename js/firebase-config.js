@@ -1,14 +1,11 @@
-// Dán web config của Firebase project vào đây (Firebase console → Project settings → Your apps → Web app).
-// Để null thì app chạy ở chế độ DÙNG THỬ: dữ liệu chỉ lưu trong trình duyệt của máy đang mở.
+// Web config của Firebase project "qlts-tve-hcm" (Firebase console → Project settings → Your apps → Web app).
 // Web config không phải mật khẩu: bảo mật nằm ở Firebase Authentication + firestore.rules.
-export const firebaseConfig = null;
-/* Ví dụ:
+// Đặt lại thành null nếu muốn chạy chế độ DÙNG THỬ (dữ liệu chỉ lưu trong trình duyệt).
 export const firebaseConfig = {
-  apiKey: "AIza...",
+  apiKey: "AIzaSyBtHM1lpzf34VMajc5PfGgTonjOLzTAM3g",
   authDomain: "qlts-tve-hcm.firebaseapp.com",
   projectId: "qlts-tve-hcm",
-  storageBucket: "qlts-tve-hcm.appspot.com",
-  messagingSenderId: "1234567890",
-  appId: "1:1234567890:web:abcdef"
+  storageBucket: "qlts-tve-hcm.firebasestorage.app",
+  messagingSenderId: "810778863783",
+  appId: "1:810778863783:web:7c00eee6587bd7beb31382"
 };
-*/
