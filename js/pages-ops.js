@@ -5,8 +5,9 @@ import {
   empSel, keeperId, assetPicker, exportXlsx, readXlsx, pickFile, saveAsset, importAssets, suggestCode, doMove, doLoan, doLoanReturn,
   setStatus, doDispose, deleteAsset, assetUrl, qrDataUrl, docId, logOp, histOp, nowIso,
   keepFocus, GROUP_LABEL, depr, deprBadge, DEPR, addMonths, normCategory, normType, norm, pad,
+  requestTransfer, confirmTransfer, cancelTransfer, pendingChange, diffText, CHANGE_FIELDS,
 } from './core.js';
-import { printMove, printDisposal, printLabels } from './print.js';
+import { printMove, printDisposal, printLabels, tpl } from './print.js';
 import { recordAudit } from './pages-admin.js';
 
 export const ui = {};
@@ -43,12 +44,13 @@ export function pageDashboard(el) {
   const leftHolding = state.employees.filter(e => e.active === false && heldBy(e.id).length);
   const openAudits = state.audits.filter(a => a.status === 'open');
   const remind = +state.settings.signedRemindDays || 30;
-  const unsigned = state.transfers.filter(x => !x.signedUrl && daysBetween(x.date, t) > remind).length + state.disposals.filter(x => !x.signedUrl && daysBetween(x.date, t) > remind).length;
+  const unsigned = state.transfers.filter(x => x.status !== 'cancelled' && x.status !== 'pending' && !x.signedUrl && daysBetween(x.date, t) > remind).length + state.disposals.filter(x => !x.signedUrl && daysBetween(x.date, t) > remind).length;
   const todo = [
     { n: overdue.length, t: 'Mượn quá hạn chưa trả', s: 'Nhắc người mượn trả lại', href: '#/loans/late', ic: 'clock', c: 'var(--bad)', bg: 'var(--bad-soft)' },
     { n: by('broken'), t: 'Hỏng, chờ thanh lý', s: 'Lập phiếu thanh lý', href: '#/assets/broken', ic: 'alert', c: 'var(--bad)', bg: 'var(--bad-soft)' },
     { n: by('lost'), t: 'Thất lạc', s: 'Tìm lại hoặc thanh lý', href: '#/assets/lost', ic: 'search', c: 'var(--warn)', bg: 'var(--warn-soft)' },
     { n: leftHolding.length, t: 'Nhân viên đã nghỉ còn giữ tài sản', s: 'Lập phiếu thu hồi', href: '#/employees/left', ic: 'user', c: 'var(--warn)', bg: 'var(--warn-soft)' },
+    { n: state.transfers.filter(x => x.status === 'pending').length, t: 'Luân chuyển chờ chốt', s: 'Đối chiếu thông tin cũ – mới rồi chốt', href: '#/moves/pending', ic: 'swap', c: 'var(--warn)', bg: 'var(--warn-soft)' },
     { n: openAudits.length, t: 'Đợt kiểm kê chưa áp dụng', s: 'Kiểm xong thì áp dụng kết quả vào sổ', href: '#/audits', ic: 'check', c: 'var(--accent)', bg: 'var(--accent-soft)' },
     { n: unsigned, t: 'Biên bản chưa có bản ký', s: `Quá ${remind} ngày chưa gắn bản ký`, href: '#/moves/unsigned', ic: 'doc', c: 'var(--info)', bg: 'var(--info-soft)' },
   ];
@@ -82,10 +84,17 @@ const ASSET_TABS = [
   ['active', 'Đang quản lý', a => a.status !== 'disposed'], ['in_use', 'Đang sử dụng', a => a.status === 'in_use'],
   ['in_stock', 'Spare / trong kho', a => a.status === 'in_stock'], ['on_loan', 'Cho mượn', a => a.status === 'on_loan'],
   ['issue', 'Cần xử lý', a => a.status === 'broken' || a.status === 'lost'], ['broken', 'Hỏng', a => a.status === 'broken'],
-  ['lost', 'Thất lạc', a => a.status === 'lost'], ['disposed', 'Đã thanh lý', a => a.status === 'disposed'], ['all', 'Tất cả', () => true],
+  ['lost', 'Thất lạc', a => a.status === 'lost'], ['disposed', 'Đã thanh lý', a => a.status === 'disposed'],
+  ['changing', 'Chờ chốt thay đổi', a => !!(a.change && a.change.no)], ['all', 'Tất cả', () => true],
 ];
 const GROUP_BY = { siteManager: 'Site Manager', location: 'Vị trí / dự án', dept: 'Phòng ban', category: 'Nhóm tài sản', holderName: 'Người sử dụng', '': 'Không nhóm' };
 const EMPTY_GROUP = { siteManager: '(Chưa có Site Manager)', location: '(Chưa có vị trí)', dept: '(Chưa có phòng ban)', category: '(Chưa phân nhóm)', holderName: '(Chưa giao)' };
+function changeCells(a) {
+  const c = a.change && a.change.no ? a.change : null;
+  if (!c) return '<td class="chg chg-first"></td><td class="chg"></td><td class="chg"></td><td class="chg"></td><td class="chg"></td>';
+  const cell = (k, first) => { const same = (a[k] || '') === (c[k] || ''); return `<td class="chg on${first ? ' chg-first' : ''}">${same ? `<span class="muted">${h(c[k] || '')}</span>` : `<b>${h(c[k] || '—')}</b>`}</td>`; };
+  return `<td class="chg on chg-first nowrap" title="Phiếu ${h(c.no)} · ${h(c.by || '')}">${fmtDate(c.fromDate)}<div class="t2 mono">${h(c.no)}</div></td>${cell('location')}${cell('holderName')}${cell('siteManager')}${cell('job')}`;
+}
 const noKey = a => String(a.no ?? '').padStart(6, '0') + '|' + a.code;
 export function pageAssets(el, arg) {
   const st = U('assets', { tab: 'active', q: '', page: 0, sel: new Set(), by: 'siteManager' });
@@ -107,7 +116,7 @@ export function pageAssets(el, arg) {
   const groupCount = {};
   if (st.by) rows.forEach(a => { const k = gk(a); groupCount[k] = (groupCount[k] || 0) + 1; });
   const showSM = st.by !== 'siteManager';
-  const COLN = showSM ? 10 : 9;
+  const COLN = (showSM ? 10 : 9) + 5;
   let last = null;
   const body = shown.map(a => {
     let head = '';
@@ -119,7 +128,7 @@ export function pageAssets(el, arg) {
       <td><div class="t1">${h(a.name)}${a.qty && String(a.qty) !== '1' ? ` <span class="muted">× ${h(a.qty)}</span>` : ''}</div><div class="t2 mono">${h(a.code)}${a.serial ? ' · S/N ' + h(a.serial) : ''}</div></td>
       <td>${statusBadge(a.status)}</td>
       <td class="nowrap">${deprBadge(a)}${a.dateUse || end ? `<div class="t2">${a.months ? h(a.months) + ' th · ' : ''}${fmtDate(a.dateUse)}${end ? ' → ' + fmtDate(end) : ''}</div>` : ''}</td>
-      <td>${h(a.location)}</td><td>${a.holderName ? h(a.holderName) : '<span class="muted">—</span>'}${a.dept ? `<div class="t2">${h(a.dept)}</div>` : ''}</td>${showSM ? `<td class="hide-m">${h(a.siteManager)}</td>` : ''}</tr>`;
+      <td>${h(a.location)}${a.job ? `<div class="t2">Job ${h(a.job)}</div>` : ''}</td><td>${a.holderName ? h(a.holderName) : '<span class="muted">—</span>'}${a.dept ? `<div class="t2">${h(a.dept)}</div>` : ''}</td>${showSM ? `<td class="hide-m">${h(a.siteManager)}</td>` : ''}${changeCells(a)}</tr>`;
   }).join('');
   const opts = f => uniq(A.map(f));
   el.innerHTML = pageHead('Tài sản', 'Danh sách tài sản', `${activeAssets().length} tài sản đang quản lý · ${uniq(activeAssets().map(a => a.siteManager)).length} Site Manager · ${uniq(activeAssets().map(a => a.location)).length} vị trí`,
@@ -135,8 +144,8 @@ export function pageAssets(el, arg) {
       <select data-f="dep" style="width:auto"><option value="">Mọi tình trạng khấu hao</option>${Object.entries(DEPR).map(([k, l]) => `<option value="${k}" ${k === st.dep ? 'selected' : ''}>${l}</option>`).join('')}</select>
       ${filterSel('sm', 'Tất cả Site Manager', opts(a => a.siteManager), st.sm)}${filterSel('loc', 'Tất cả vị trí', opts(a => a.location), st.loc)}
       ${st.cat || st.grp || st.dep || st.sm || st.loc || st.q ? '<button class="btn sm ghost" data-x="reset">Xoá lọc</button>' : ''}</div>
-      ${st.sel.size ? `<div class="toolbar" style="background:#faf9ff"><b>Đã chọn ${st.sel.size}</b><button class="btn sm" data-x="labels">${icon('qr')}In tem</button>${can('move') ? `<button class="btn sm" data-x="issue">Cấp phát</button><button class="btn sm" data-x="transfer">Luân chuyển</button><button class="btn sm" data-x="return">Thu hồi</button>` : ''}<button class="btn sm ghost" data-x="clear">Bỏ chọn</button></div>` : ''}
-      <div class="tbl-wrap">${rows.length ? `<table class="tbl dense"><thead><tr><th style="width:30px"><input type="checkbox" data-all ${allOn ? 'checked' : ''}></th><th class="hide-m">No</th><th class="hide-m">Group / Type</th><th>FA Name / New code</th><th>Status</th><th>Khấu hao</th><th>Current location</th><th>User</th>${showSM ? '<th class="hide-m">Site Manager</th>' : ''}</tr></thead><tbody>${body}</tbody></table>`
+      ${st.sel.size ? `<div class="toolbar" style="background:#faf9ff"><b>Đã chọn ${st.sel.size}</b><button class="btn sm" data-x="labels">${icon('qr')}In tem</button>${can('move') ? `<button class="btn sm" data-x="issue">Cấp phát</button>` : ''}${can('move.request') ? `<button class="btn sm" data-x="transfer">Luân chuyển</button>` : ''}${can('move') ? `<button class="btn sm" data-x="return">Thu hồi</button>` : ''}${can('move') && [...st.sel].some(c => pendingChange(assetByCode(c))) ? `<button class="btn sm pri" data-x="confirm">${icon('check')}Chốt thay đổi</button>` : ''}<button class="btn sm ghost" data-x="clear">Bỏ chọn</button></div>` : ''}
+      <div class="tbl-wrap">${rows.length ? `<table class="tbl dense"><thead><tr class="th-top"><th colspan="${COLN - 5}"></th><th colspan="5" class="chg chg-first chg-head">Changing <span style="font-weight:400;text-transform:none">· thông tin mới chờ chốt</span></th></tr><tr><th style="width:30px"><input type="checkbox" data-all ${allOn ? 'checked' : ''}></th><th class="hide-m">No</th><th class="hide-m">Group / Type</th><th>FA Name / New code</th><th>Status</th><th>Khấu hao</th><th>Current location</th><th>User</th>${showSM ? '<th class="hide-m">Site Manager</th>' : ''}<th class="chg chg-first">From date</th><th class="chg">Current Location</th><th class="chg">User</th><th class="chg">Site Manager</th><th class="chg">Job for Dept.</th></tr></thead><tbody>${body}</tbody></table>`
       : `<div class="empty">${A.length ? 'Không có tài sản phù hợp' : 'Chưa có tài sản nào. Bấm “Nhập từ Excel” để nhập file FA master list, hoặc “Thêm tài sản”.'}</div>`}</div>
       ${pages > 1 ? `<div class="pager">Trang ${st.page + 1}/${pages} <button class="btn sm" data-pg="-1" ${st.page ? '' : 'disabled'}>‹</button><button class="btn sm" data-pg="1" ${st.page + 1 < pages ? '' : 'disabled'}>›</button></div>` : ''}</div>`;
   bindTabs(el, st, 'tab', rr); bindFilters(el, st, rr); bindPager(el, st, rr);
@@ -153,6 +162,10 @@ export function pageAssets(el, arg) {
     labels: () => labelDialog(state.assets.filter(a => st.sel.has(a.code))),
     issue: () => moveForm('issue', [...st.sel]), transfer: () => moveForm('transfer', [...st.sel]), return: () => moveForm('return', [...st.sel]),
     clear: () => { st.sel.clear(); rr(); },
+    confirm: async () => {
+      const nos = [...new Set([...st.sel].map(c => pendingChange(assetByCode(c))).filter(Boolean).map(c => c.no))];
+      for (const no of nos) await confirmFlow(state.transfers.find(t => t.no === no));
+    },
   };
   el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => X[b.dataset.x]());
 }
@@ -181,6 +194,9 @@ function assetRow(a) {
     else if (k === 'dateUse' || k === 'dateEnd') o[l] = fmtDate(k === 'dateEnd' ? (a.dateEnd || addMonths(a.dateUse, a.months)) : a.dateUse);
     else o[l] = a[k] ?? '';
   }
+  o['Job for Dept.'] = a.job || '';
+  const c = a.change && a.change.no ? a.change : {};
+  o['Changing - From date'] = fmtDate(c.fromDate); o['Changing - Current Location'] = c.location || ''; o['Changing - User'] = c.holderName || ''; o['Changing - Site Manager'] = c.siteManager || ''; o['Changing - Job for Dept.'] = c.job || ''; o['Changing - Số phiếu'] = c.no || '';
   o['Khấu hao'] = depr(a).l;
   o['Tình trạng (app)'] = STATUS[a.status] || a.status;
   o['Phòng ban'] = a.dept || '';
@@ -382,13 +398,14 @@ export function pageAsset(el, code) {
   const acts = [];
   if (M) {
     if (a.status === 'in_stock') acts.push(['issue', 'arrowOut', 'Cấp phát'], ['loan', 'clock', 'Cho mượn']);
-    if (a.status === 'in_use') acts.push(['return', 'arrowIn', 'Thu hồi về kho'], ['transfer', 'swap', 'Luân chuyển sang người khác']);
+    if (a.status === 'in_use') acts.push(['return', 'arrowIn', 'Thu hồi về GA / EC']);
     if (a.status === 'on_loan' && loan) acts.push(['loanret', 'arrowIn', 'Nhận trả']);
     if (['in_stock', 'in_use'].includes(a.status)) acts.push(['broken', 'alert', 'Báo hỏng']);
     if (['in_stock', 'in_use', 'on_loan'].includes(a.status)) acts.push(['lost', 'search', 'Báo thất lạc']);
     if (a.status === 'lost') acts.push(['found', 'pin', 'Tìm thấy, nhập lại kho']);
     if (['in_stock', 'broken', 'lost'].includes(a.status)) acts.push(['dispose', 'trash', 'Thanh lý']);
   }
+  if (can('move.request') && ['in_use', 'in_stock'].includes(a.status) && !pendingChange(a)) acts.splice(M && a.status === 'in_use' ? 1 : acts.length, 0, ['transfer', 'swap', 'Luân chuyển sang dự án / phòng ban / người khác']);
   if (E) acts.push(['dup', 'dup', 'Nhân bản: thêm máy giống máy này']);
   if (can('*admin')) acts.push(['del', 'trash', 'Xoá tài sản nhập nhầm']);
   const main = acts.find(x => ['issue', 'return', 'loanret', 'found', 'dispose'].includes(x[0]));
@@ -400,7 +417,7 @@ export function pageAsset(el, code) {
   el.innerHTML = `<div class="crumb"><a href="#/assets">Tài sản</a> / ${h(a.code)}</div>
     <div class="ph"><div><h1>${h(a.name)} ${statusBadge(a.status)}</h1><div class="sub">${[a.category, a.location, a.siteManager ? 'Site Manager ' + a.siteManager : ''].filter(Boolean).map(h).join(' · ')}</div></div>
     <div class="acts">${E && a.status !== 'disposed' ? `<button class="btn" data-a="edit">${icon('edit')}Sửa</button>` : ''}${main ? `<button class="btn pri" data-a="${main[0]}">${icon(main[1])}${h(main[2])}</button>` : ''}</div></div>
-    ${auditBox}
+    ${auditBox}${(() => { const c = pendingChange(a); if (!c) return ''; return `<div class="notice warn"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>Thay đổi chờ chốt · ${h(c.no)}</b><span class="muted small">từ ${fmtDate(c.fromDate)} · ${h(c.by || '')}</span><span style="flex:1"></span>${can('move') ? `<button class="btn sm danger" data-a="chgcancel">Huỷ</button><button class="btn sm pri" data-a="chgok">${icon('check')}Chốt</button>` : ''}<button class="btn sm" data-a="chgview">Xem phiếu</button></div><div class="small" style="margin-top:6px">${h(diffText(a, c))}</div></div>`; })()}
     ${a.status === 'disposed' ? `<div class="notice warn">Đã thanh lý ngày ${fmtDate(a.disposedAt)}${a.disposalNo ? ` theo phiếu <b>${h(a.disposalNo)}</b>` : ''}.</div>` : ''}
     <div class="grid g-main">
       <div>
@@ -420,6 +437,9 @@ export function pageAsset(el, code) {
     loan: () => loanForm([a.code]), loanret: () => loanReturnForm(loan),
     broken: () => statusForm(a, 'broken'), lost: () => statusForm(a, 'lost'), found: () => statusForm(a, 'in_stock'),
     dispose: () => disposeForm([a.code]),
+    chgok: () => confirmFlow(state.transfers.find(t => t.no === pendingChange(a).no)),
+    chgcancel: () => cancelFlow(state.transfers.find(t => t.no === pendingChange(a).no)),
+    chgview: () => showMove(state.transfers.find(t => t.no === pendingChange(a).no)),
     copy: async () => { try { await navigator.clipboard.writeText(assetUrl(a.code)); toast('Đã sao chép link'); } catch (e) { prompt('Link tài sản', assetUrl(a.code)); } },
     label: () => labelDialog([a]),
     del: async () => { if (await confirmBox('Xoá tài sản?', `Xoá hẳn <b>${h(a.code)}</b> khỏi sổ. Chỉ dùng khi nhập nhầm; tài sản đã dùng thì nên thanh lý. Lịch sử phiếu vẫn giữ.`, 'Xoá', true)) { try { await deleteAsset(a.code); toast('Đã xoá'); go('assets'); } catch (e) { toast(errMsg(e), true); } } },
@@ -462,47 +482,116 @@ function statusForm(a, status) {
 
 /* ================= MOVES ================= */
 export function moveForm(kind, preset = []) {
+  if (kind === 'transfer') return transferForm(preset);
   const pool = kind === 'issue' ? state.assets.filter(a => a.status === 'in_stock') : state.assets.filter(a => a.status === 'in_use');
   const selected = new Set(preset.filter(c => pool.some(a => a.code === c)));
   const L = state.lists;
-  const title = { issue: 'Cấp phát tài sản', return: 'Thu hồi tài sản', transfer: 'Luân chuyển tài sản' }[kind];
-  const sub = { issue: 'Giao tài sản trong kho cho nhân viên hoặc phòng ban', return: 'Thu tài sản về kho, bỏ người sử dụng', transfer: 'Chuyển tài sản đang dùng sang người khác' }[kind];
+  const T = tpl('issue');
+  const title = { issue: 'Cấp phát tài sản', return: 'Thu hồi tài sản' }[kind];
+  const sub = { issue: 'In theo IT Equipment Delivery Card (GA-IT-A10-1), mỗi thiết bị một thẻ', return: 'Thu tài sản về GA / EC, in theo Hand-over Memo (phần Return to GA/EC)' }[kind];
+  const types = String(T.softwareTypes || '').split('\n').map(x => x.trim()).filter(Boolean).slice(0, 8);
   const recv = kind === 'return'
-    ? `<div class="sect"><div class="st">Nhận lại</div>${field('Người nhận lại (thủ kho)', empSel('toId', keeperId()))}${field('Cất về', combo('location', L.locations, state.settings.warehouse))}
+    ? `<div class="sect"><div class="st">Nhận lại</div>${field('Người nhận lại (GA / EC)', empSel('toId', keeperId()))}${field('Cất về', combo('location', L.locations, state.settings.warehouse))}
        <label class="check"><input type="checkbox" name="broken"><span>Tài sản hỏng khi thu hồi <span class="muted small">(chuyển sang Hỏng, chờ thanh lý)</span></span></label></div>`
-    : `<div class="sect"><div class="st">Giao cho</div>${field('Người nhận', empSel('toId', ''))}${field('Phòng ban nhận', sel('dept', L.depts, '', { empty: 'Chọn' }), { hint: 'Tự lấy theo người nhận; để trống người nhận nếu giao cho cả phòng ban' })}
-       <div class="row2">${field('Vị trí đặt', combo('location', L.locations, '', 'Nơi làm việc của người nhận'))}${field('Site Manager', combo('siteManager', state.employees.map(e => e.name), ''))}</div></div>`;
+    : `<div class="sect"><div class="st">User &amp; Dept. information</div>${field('Full name (người nhận)', empSel('toId', ''), { hint: 'Staff code, Dept. code lấy theo danh sách Nhân viên' })}${field('Dept. code', sel('dept', L.depts, '', { empty: 'Chọn' }))}
+       <div class="row2">${field('Current Location', combo('location', uniq(L.locations.concat(state.assets.map(a => a.location))), '', 'Văn phòng / dự án'))}${field('Site Manager', combo('siteManager', uniq(state.assets.map(a => a.siteManager)), ''))}</div>
+       <div class="row3">${field('Job for Dept.', combo('job', uniq(state.assets.map(a => a.job)), ''))}${field('Job title code', inp('c_jobTitle', ''))}${field('Level (if any)', inp('c_level', ''))}</div></div>
+      <div class="sect"><div class="st">PC specifications (in trên thẻ)</div>
+       <div class="row2">${field('PC name', inp('c_pcName', ''))}${field('Warranty (m)', inp('c_warranty', '', 'text'))}</div>${field('Configuration', inp('c_config', '', 'text', 'placeholder="Vd: i7-1365U / 16GB / 512GB SSD"'))}
+       <div class="row3">${field('Location', inp('c_location', T.location))}${field('Domain or Group', inp('c_domainGroup', T.domainGroup))}${field('Domain or Group name', inp('c_domainName', T.domainName))}</div></div>
+      <div class="sect"><div class="st">Software information</div>${types.map((t, i) => field(t, inp('sw_' + i, ''))).join('')}</div>
+      <div class="sect"><div class="st">Attached docs &amp; recommend from IT Dept.</div>${field('Documentations', inp('c_docs', ''))}${field('Other recommend', inp('c_recommend', ''))}${field('(Or) Secretary', combo('c_secretary', state.employees.map(e => e.name), ''))}</div>`;
   openDrawer({
     title, sub, submit: KIND[kind],
-    html: `<div class="sect"><div class="st">${kind === 'issue' ? 'Tài sản trong kho' : 'Tài sản đang sử dụng'}</div><div data-picker></div><div style="height:10px"></div></div>${recv}
-      <div class="sect"><div class="st">Phiếu</div><div class="row2">${field('Ngày', inp('date', today(), 'date'), { req: true })}${field(kind === 'return' ? 'Tình trạng khi nhận' : 'Tình trạng khi giao', inp('condition', '', 'text', 'placeholder="Vd: Tốt, đủ sạc"'))}</div>
-      ${field('Lý do', inp('reason', '', 'text', `placeholder="${kind === 'return' ? 'Vd: Nhân viên nghỉ việc' : kind === 'issue' ? 'Vd: Nhân viên mới' : 'Vd: Điều chuyển sang công trình mới'}"`))}
-      ${kind !== 'return' ? field('Người giao', empSel('fromId', kind === 'issue' ? keeperId() : '', kind === 'transfer' ? 'Người đang giữ' : 'Chọn')) : ''}
+    html: `<div class="sect"><div class="st">${kind === 'issue' ? 'Tài sản trong kho (Spare)' : 'Tài sản đang sử dụng'}</div><div data-picker></div><div style="height:10px"></div></div>${recv}
+      <div class="sect"><div class="st">Phiếu</div><div class="row2">${field('Date', inp('date', today(), 'date'), { req: true })}${field(kind === 'return' ? 'Tình trạng khi nhận' : 'Tình trạng khi giao', inp('condition', '', 'text', 'placeholder="Vd: Tốt, đủ sạc"'))}</div>
+      ${field(kind === 'return' ? 'Lý do' : 'Delivery for', inp('reason', '', 'text', `placeholder="${kind === 'return' ? 'Vd: Nhân viên nghỉ việc' : 'Vd: New staff / Replacement'}"`))}
+      ${kind !== 'return' ? field('Handover (IT Officer)', empSel('fromId', keeperId(), 'Chọn')) : ''}
       ${field('Người duyệt', empSel('approverId', ''))}${field('Ghi chú', '<textarea name="note"></textarea>')}</div>
-      <label class="check"><input type="checkbox" name="print" checked><span>Mở biên bản để in sau khi lưu</span></label>`,
+      <label class="check"><input type="checkbox" name="print" checked><span>Mở ${kind === 'issue' ? 'Delivery Card' : 'Hand-over Memo'} để in sau khi lưu</span></label>`,
     onMount(root) {
       assetPicker(root.querySelector('[data-picker]'), sortBy(pool, a => a.code), selected);
       const to = root.querySelector('[name=toId]'), dept = root.querySelector('[name=dept]');
-      if (to && dept) to.onchange = () => { const e = empById(to.value); if (e && e.dept) { if (![...dept.options].some(o => o.value === e.dept)) dept.add(new Option(e.dept, e.dept)); dept.value = e.dept; } };
+      if (to && dept) to.onchange = () => { const e = empById(to.value); if (e && e.dept) { if (![...dept.options].some(o => o.value === e.dept)) dept.add(new Option(e.dept, e.dept)); dept.value = e.dept; } const jt = root.querySelector('[name=c_jobTitle]'); if (e && jt && !jt.value) jt.value = e.title || ''; };
     },
     async onSubmit(root) {
       const f = { codes: selected, toId: val(root, 'toId'), dept: val(root, 'dept'), location: val(root, 'location'), siteManager: val(root, 'siteManager'), date: val(root, 'date'), condition: val(root, 'condition'), reason: val(root, 'reason'), fromId: val(root, 'fromId'), approverId: val(root, 'approverId'), note: val(root, 'note'), broken: val(root, 'broken') };
-      if (kind === 'transfer' && !f.toId) throw new Error('Chọn người nhận mới.');
+      if (kind === 'issue') {
+        f.job = val(root, 'job');
+        const software = {}; types.forEach((t, i) => { const v = val(root, 'sw_' + i); if (v) software[t] = v; });
+        f.card = { deliveryFor: f.reason, jobTitle: val(root, 'c_jobTitle'), level: val(root, 'c_level'), pcName: val(root, 'c_pcName'), warranty: val(root, 'c_warranty'), config: val(root, 'c_config'), location: val(root, 'c_location'), domainGroup: val(root, 'c_domainGroup'), domainName: val(root, 'c_domainName'), docs: val(root, 'c_docs'), recommend: val(root, 'c_recommend'), secretary: val(root, 'c_secretary'), software };
+      }
       const rec = await doMove(kind, f);
       toast(`Đã lập ${rec.no}`);
       if (val(root, 'print')) printMove(rec);
     },
   });
 }
+
+/* Luân chuyển: thư ký nhập thay đổi (Changing) → Phụ trách tài sản chốt mới cập nhật sổ */
+export function transferForm(preset = []) {
+  const pool = state.assets.filter(a => ['in_use', 'in_stock'].includes(a.status) && !pendingChange(a));
+  const selected = new Set(preset.filter(c => pool.some(a => a.code === c)));
+  const blocked = preset.filter(c => pendingChange(assetByCode(c)));
+  const A = state.assets;
+  openDrawer({
+    title: 'Luân chuyển tài sản', sub: 'Nhập thông tin mới (Changing). Thông tin cũ được giữ để đối chiếu đến khi chốt.', submit: can('move') ? 'Lưu' : 'Gửi đề nghị',
+    html: `${blocked.length ? `<div class="notice warn">${blocked.length} tài sản đang có thay đổi chờ chốt nên không chọn được: ${blocked.map(h).join(', ')}</div>` : ''}
+      <div class="sect"><div class="st">Tài sản</div><div data-picker></div><div style="height:10px"></div></div>
+      <div class="sect"><div class="st">Changing</div>
+       <div class="row2">${field('From date', inp('fromDate', today(), 'date'), { req: true })}${field('Current Location (mới)', combo('location', uniq(state.lists.locations.concat(A.map(a => a.location))), '', 'Dự án / phòng ban'))}</div>
+       <div class="row2">${field('User (mới)', combo('holderName', uniq(state.employees.map(e => e.name).concat(A.map(a => a.holderName))), ''))}${field('Site Manager (mới)', combo('siteManager', uniq(A.map(a => a.siteManager).concat(state.employees.map(e => e.name))), ''))}</div>
+       <div class="row2">${field('Job for Dept.', combo('job', uniq(A.map(a => a.job)), '', 'Job no / mã phòng ban'))}${field('Phòng ban', combo('dept', state.lists.depts, ''))}</div>
+       <div class="hint small muted">Ô để trống = giữ nguyên thông tin cũ.</div><div style="height:10px"></div></div>
+      <div class="sect"><div class="st">Hand-over memo</div>
+       <div class="row2">${field('Attn.', inp('m_attn', '', 'text', 'placeholder="Mặc định = User mới"'))}${field('Secretary site', combo('m_secretary', state.employees.map(e => e.name), state.profile && state.profile.role === 'secretary' ? state.profile.name : ''))}</div>
+       ${field('Purpose of transfer', inp('m_purpose', '', 'text', 'placeholder="Vd: Điều chuyển sang dự án mới"'))}
+       ${field('Remarks', inp('m_remarks', '', 'text', 'placeholder="Mặc định: Transfer to …"'))}
+       <div class="row3">${field('Occupied days', inp('m_occupiedDays', ''))}${field('Certificate no.', inp('m_certificateNo', ''))}<div></div></div>
+       ${field('Accessories or spec', '<textarea name="m_accessories" rows="2"></textarea>')}</div>
+      ${can('move') ? '<label class="check"><input type="checkbox" name="confirmNow"><span>Chốt luôn <span class="muted small">(cập nhật danh sách ngay; bỏ tích để chờ đối chiếu rồi chốt sau)</span></span></label>' : '<div class="notice">Đề nghị sẽ chờ Phụ trách tài sản chốt. Danh sách tài sản hiện thông tin mới ở các cột <b>Changing</b> cho tới khi chốt.</div>'}
+      <label class="check"><input type="checkbox" name="print" checked><span>Mở Hand-over Memo để in sau khi lưu</span></label>`,
+    onMount(root) {
+      assetPicker(root.querySelector('[data-picker]'), sortBy(pool, a => a.code), selected);
+      const u = root.querySelector('[name=holderName]'), d = root.querySelector('[name=dept]');
+      u.onchange = () => { const e = state.employees.find(x => norm(x.name) === norm(u.value)); if (e && e.dept && !d.value) d.value = e.dept; };
+    },
+    async onSubmit(root) {
+      const memo = Object.fromEntries(['attn', 'secretary', 'purpose', 'remarks', 'occupiedDays', 'certificateNo', 'accessories'].map(k => [k, val(root, 'm_' + k)]));
+      memo.project = val(root, 'location'); memo.jobNo = val(root, 'job');
+      const rec = await requestTransfer({ codes: selected, fromDate: val(root, 'fromDate'), location: val(root, 'location'), holderName: val(root, 'holderName'), siteManager: val(root, 'siteManager'), job: val(root, 'job'), dept: val(root, 'dept'), memo });
+      if (can('move') && val(root, 'confirmNow')) { await confirmTransfer(rec); toast(`Đã lập và chốt ${rec.no}`); }
+      else toast(`Đã lập ${rec.no}, chờ chốt`);
+      if (val(root, 'print')) printMove(rec);
+    },
+  });
+}
+export async function confirmFlow(rec) {
+  if (!rec) return;
+  const ok = await confirmBox(`Chốt ${rec.no}?`, `<div style="max-height:260px;overflow:auto">${rec.items.map(it => `<div style="margin:6px 0"><b>${h(it.code)}</b> ${h(it.name)}<div class="small">${h(diffText(it.old || {}, it.new || {}))}</div></div>`).join('')}</div>Danh sách tài sản sẽ cập nhật thông tin mới; thông tin cũ lưu trong lịch sử.`, 'Chốt');
+  if (!ok) return;
+  try { await confirmTransfer(rec); toast(`Đã chốt ${rec.no}`); } catch (e) { toast(errMsg(e), true); }
+}
+export async function cancelFlow(rec) {
+  if (!rec) return;
+  const ok = await confirmBox(`Huỷ ${rec.no}?`, 'Bỏ đề nghị thay đổi; danh sách tài sản giữ nguyên thông tin cũ.', 'Huỷ đề nghị', true);
+  if (!ok) return;
+  try { await cancelTransfer(rec); toast(`Đã huỷ ${rec.no}`); } catch (e) { toast(errMsg(e), true); }
+}
 export function showMove(r) {
   if (!r) return;
   openDrawer({
-    title: `${KIND[r.kind]} · ${r.no}`, sub: `${fmtDate(r.date)} · lập bởi ${h(r.by || '')}`,
-    html: `<div class="kv" style="margin-bottom:12px">${[['Người giao', r.fromName], ['Người nhận', r.toName || r.dept], ['Phòng ban', r.dept || r.toDept], ['Vị trí', r.location], ['Site Manager', r.siteManager], ['Tình trạng', r.condition], ['Lý do', r.reason], ['Người duyệt', r.approverName], ['Ghi chú', r.note]].map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${h(v || '—')}</div></div>`).join('')}</div>
+    title: `${KIND[r.kind]} · ${r.no}`, sub: `${fmtDate(r.date)} · lập bởi ${h(r.by || '')}${r.status === 'pending' ? ' · <b style="color:var(--warn)">chờ chốt</b>' : r.status === 'cancelled' ? ' · đã huỷ' : r.confirmedBy ? ' · chốt bởi ' + h(r.confirmedBy) : ''}`,
+    html: `${r.kind === 'transfer' && r.items[0] && r.items[0].new ? `<div class="card" style="margin-bottom:12px"><div class="tbl-wrap"><table class="tbl dense"><thead><tr><th>Tài sản</th>${CHANGE_FIELDS.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>${r.items.map(i => `<tr><td><a href="#/a/${encodeURIComponent(i.code)}">${h(i.name)}</a><div class="t2 mono">${h(i.code)}</div></td>${CHANGE_FIELDS.map(([k]) => { const o = (i.old || {})[k] || '', n = (i.new || {})[k] || ''; return `<td>${o === n ? h(n || '—') : `<div class="t2" style="text-decoration:line-through">${h(o || '—')}</div><b>${h(n || '—')}</b>`}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div></div>` : ''}
+    <div class="kv" style="margin-bottom:12px">${[['Người giao', r.fromName], ['Người nhận', r.toName || r.dept], ['Phòng ban', r.dept || r.toDept], ['Vị trí', r.location], ['Site Manager', r.siteManager], ['Tình trạng', r.condition], ['Lý do', r.reason], ['Người duyệt', r.approverName], ['Ghi chú', r.note]].map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${h(v || '—')}</div></div>`).join('')}</div>
       <div class="card"><table class="tbl"><thead><tr><th>Tài sản</th><th>${r.kind === 'issue' ? 'Serial' : 'Người giữ trước'}</th></tr></thead><tbody>${r.items.map(i => `<tr><td><a href="#/a/${encodeURIComponent(i.code)}">${h(i.name)}</a><div class="t2 mono">${h(i.code)}</div></td><td>${h(r.kind === 'issue' ? i.serial : i.prevHolder)}</td></tr>`).join('')}</tbody></table></div>
       <div style="margin-top:12px">${signedBox(r)}</div>`,
-    extraFoot: `<button class="btn" type="button" data-p>${icon('print')}In biên bản</button>`,
-    onMount(root, close) { root.querySelector('[data-p]').onclick = () => printMove(r); bindSigned(root, 'transfers', r, close); },
+    extraFoot: `<button class="btn" type="button" data-p>${icon('print')}In biên bản</button>${r.status === 'pending' && can('move') ? `<button class="btn danger" type="button" data-cancel>Huỷ đề nghị</button><button class="btn pri" type="button" data-confirm>${icon('check')}Chốt</button>` : ''}`,
+    onMount(root, close) {
+      root.querySelector('[data-p]').onclick = () => printMove(r); bindSigned(root, 'transfers', r, close);
+      const c = root.querySelector('[data-confirm]'); if (c) c.onclick = async () => { close(); await confirmFlow(r); };
+      const x = root.querySelector('[data-cancel]'); if (x) x.onclick = async () => { close(); await cancelFlow(r); };
+    },
   });
 }
 function signedBox(r) {
@@ -528,22 +617,23 @@ export function pageMoves(el, arg) {
   const thisMonth = k => T.filter(x => x.kind === k && (x.date || '').startsWith(ym)).length;
   const remind = +state.settings.signedRemindDays || 30;
   const unsigned = x => !x.signedUrl && daysBetween(x.date, today()) > remind;
-  let rows = T.filter(x => st.tab === 'all' || (st.tab === 'unsigned' ? unsigned(x) : x.kind === st.tab))
+  let rows = T.filter(x => st.tab === 'all' || (st.tab === 'unsigned' ? unsigned(x) : st.tab === 'pending' ? x.status === 'pending' : x.kind === st.tab))
     .filter(x => (!st.month || (x.date || '').startsWith(st.month)) && match(st.q, x.no, x.fromName, x.toName, x.dept, x.reason, x.location, ...x.items.map(i => i.code + ' ' + i.name)));
   rows = sortBy(rows, x => (x.date || '') + x.at).reverse();
   const shown = rows.slice(st.page * PAGE, (st.page + 1) * PAGE);
   const months = uniq(T.map(x => (x.date || '').slice(0, 7))).reverse();
-  el.innerHTML = pageHead('Tài sản', 'Cấp phát & thu hồi', 'Giao tài sản cho nhân viên, thu về kho, chuyển người dùng',
-    `<button class="btn" data-x="export">${icon('down')}Xuất Excel</button>` + (can('move') ? `<button class="btn" data-x="return">${icon('arrowIn')}Thu hồi</button><button class="btn" data-x="transfer">${icon('swap')}Luân chuyển</button><button class="btn pri" data-x="issue">${icon('arrowOut')}Cấp phát</button>` : '')) +
+  el.innerHTML = pageHead('Tài sản', 'Cấp phát & luân chuyển', 'Cấp phát (Delivery Card), luân chuyển sang dự án / phòng ban (Hand-over Memo, chốt mới cập nhật), thu hồi về GA/EC',
+    `<button class="btn" data-x="export">${icon('down')}Xuất Excel</button>` + (can('move') ? `<button class="btn" data-x="return">${icon('arrowIn')}Thu hồi</button>` : '') + (can('move.request') ? `<button class="btn" data-x="transfer">${icon('swap')}Luân chuyển</button>` : '') + (can('move') ? `<button class="btn pri" data-x="issue">${icon('arrowOut')}Cấp phát</button>` : '')) +
     `<div class="stats"><div class="stat"><div class="lb">Cấp phát tháng này</div><div class="v">${thisMonth('issue')}</div></div><div class="stat"><div class="lb">Thu hồi tháng này</div><div class="v">${thisMonth('return')}</div></div><div class="stat"><div class="lb">Luân chuyển tháng này</div><div class="v">${thisMonth('transfer')}</div></div><div class="stat"><div class="lb">Sẵn sàng cấp phát</div><div class="v">${state.assets.filter(a => a.status === 'in_stock').length}</div><div class="s">Tài sản trong kho</div></div></div>` +
-    tabsHtml([{ k: 'all', l: 'Tất cả', n: T.length }, { k: 'issue', l: 'Cấp phát' }, { k: 'return', l: 'Thu hồi' }, { k: 'transfer', l: 'Luân chuyển' }, { k: 'unsigned', l: 'Chưa có bản ký', n: T.filter(unsigned).length }], st.tab) +
+    tabsHtml([{ k: 'all', l: 'Tất cả', n: T.length }, { k: 'pending', l: 'Chờ chốt', n: T.filter(x => x.status === 'pending').length }, { k: 'issue', l: 'Cấp phát' }, { k: 'return', l: 'Thu hồi' }, { k: 'transfer', l: 'Luân chuyển' }, { k: 'unsigned', l: 'Chưa có bản ký', n: T.filter(unsigned).length }], st.tab) +
     `<div class="card"><div class="toolbar"><input type="search" data-q data-keep="moves-q" placeholder="Tìm số phiếu, tài sản, người, lý do" value="${h(st.q)}"><select data-f="month" style="width:auto"><option value="">Mọi tháng</option>${months.map(m => `<option value="${m}" ${m === st.month ? 'selected' : ''}>${m.split('-').reverse().join('/')}</option>`).join('')}</select><span class="count">${rows.length} phiếu</span></div>
-    <div class="tbl-wrap">${rows.length ? `<table class="tbl"><thead><tr><th>Ngày</th><th>Loại</th><th>Tài sản</th><th>Người giao</th><th>Người nhận</th><th class="hide-m">Vị trí</th><th class="hide-m">Lý do</th><th>Biên bản</th></tr></thead><tbody>${shown.map(r => `<tr class="click" data-no="${h(r.no)}"><td class="nowrap"><div class="t1">${fmtDate(r.date)}</div><div class="t2 mono">${h(r.no)}</div></td><td><span class="badge b-${r.kind}">${KIND[r.kind]}</span></td><td><div class="t1">${h(r.items[0] && r.items[0].name)}${r.items.length > 1 ? ` <span class="muted">+${r.items.length - 1}</span>` : ''}</div><div class="t2 mono">${h(r.items[0] && r.items[0].code)}</div></td><td>${h(r.fromName)}</td><td>${h(r.toName || r.dept)}<div class="t2">${h(r.toName ? r.dept : '')}</div></td><td class="hide-m">${h(r.location)}</td><td class="hide-m">${h(r.reason)}<div class="t2">${h(r.condition)}</div></td><td class="nowrap" data-stop><button class="icon-btn" title="In biên bản" data-print="${h(r.no)}">${icon('print')}</button> ${r.signedUrl ? `<a class="icon-btn" title="Bản đã ký" href="${h(r.signedUrl)}" target="_blank" rel="noopener">${icon('link')}</a>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Chưa có phiếu</div>'}</div>${pager(rows.length, st)}</div>`;
+    <div class="tbl-wrap">${rows.length ? `<table class="tbl"><thead><tr><th>Ngày</th><th>Loại</th><th>Tài sản</th><th>Người giao</th><th>Người nhận</th><th class="hide-m">Vị trí</th><th class="hide-m">Lý do</th><th>Biên bản</th></tr></thead><tbody>${shown.map(r => `<tr class="click" data-no="${h(r.no)}"><td class="nowrap"><div class="t1">${fmtDate(r.date)}</div><div class="t2 mono">${h(r.no)}</div></td><td><span class="badge b-${r.kind}">${KIND[r.kind]}</span>${r.status === 'pending' ? '<div><span class="badge b-lost">Chờ chốt</span></div>' : r.status === 'cancelled' ? '<div><span class="badge b-closed">Đã huỷ</span></div>' : ''}</td><td><div class="t1">${h(r.items[0] && r.items[0].name)}${r.items.length > 1 ? ` <span class="muted">+${r.items.length - 1}</span>` : ''}</div><div class="t2 mono">${h(r.items[0] && r.items[0].code)}</div></td><td>${h(r.fromName)}</td><td>${h(r.toName || r.dept)}<div class="t2">${h(r.toName ? r.dept : '')}</div></td><td class="hide-m">${h(r.location)}</td><td class="hide-m">${h(r.reason)}<div class="t2">${h(r.condition)}</div></td><td class="nowrap" data-stop>${r.status === 'pending' && can('move') ? `<button class="btn sm pri" data-confirm="${h(r.no)}">Chốt</button> ` : ''}<button class="icon-btn" title="In biên bản" data-print="${h(r.no)}">${icon('print')}</button> ${r.signedUrl ? `<a class="icon-btn" title="Bản đã ký" href="${h(r.signedUrl)}" target="_blank" rel="noopener">${icon('link')}</a>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Chưa có phiếu</div>'}</div>${pager(rows.length, st)}</div>`;
   bindTabs(el, st, 'tab', rr); bindFilters(el, st, rr); bindPager(el, st, rr);
   el.querySelectorAll('tr[data-no]').forEach(r => r.onclick = e => { if (e.target.closest('[data-stop]')) return; showMove(T.find(x => x.no === r.dataset.no)); });
   el.querySelectorAll('[data-print]').forEach(b => b.onclick = () => printMove(T.find(x => x.no === b.dataset.print)));
+  el.querySelectorAll('[data-confirm]').forEach(b => b.onclick = () => confirmFlow(T.find(x => x.no === b.dataset.confirm)));
   const X = {
-    export: () => exportXlsx(`giao-nhan-${today()}.xlsx`, rows.flatMap(r => r.items.map(i => ({ 'Ngày': fmtDate(r.date), 'Số phiếu': r.no, 'Loại': KIND[r.kind], 'Mã tài sản': i.code, 'Tên tài sản': i.name, 'Người giao': r.fromName, 'Người nhận': r.toName, 'Phòng ban': r.dept, 'Vị trí': r.location, 'Site Manager': r.siteManager, 'Tình trạng': r.condition, 'Lý do': r.reason, 'Người duyệt': r.approverName, 'Bản ký': r.signedUrl })))),
+    export: () => exportXlsx(`giao-nhan-${today()}.xlsx`, rows.flatMap(r => r.items.map(i => ({ 'Ngày': fmtDate(r.date), 'Số phiếu': r.no, 'Loại': KIND[r.kind], 'Mã tài sản': i.code, 'Tên tài sản': i.name, 'Người giao': r.fromName, 'Người nhận': r.toName, 'Phòng ban': r.dept, 'Vị trí': r.location, 'Site Manager': r.siteManager, 'Tình trạng': r.condition, 'Lý do': r.reason, 'Người duyệt': r.approverName, 'Trạng thái': r.status === 'pending' ? 'Chờ chốt' : r.status === 'cancelled' ? 'Đã huỷ' : 'Đã chốt', 'Bản ký': r.signedUrl })))),
     issue: () => moveForm('issue'), return: () => moveForm('return'), transfer: () => moveForm('transfer'),
   };
   el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => X[b.dataset.x]());
@@ -610,16 +700,16 @@ export function disposeForm(preset = []) {
   const pool = state.assets.filter(a => ['in_stock', 'broken', 'lost'].includes(a.status));
   const selected = new Set(preset.filter(c => pool.some(a => a.code === c)));
   openDrawer({
-    title: 'Thanh lý tài sản', sub: 'Chỉ ghi hình thức, lý do, số quyết định; không ghi tiền', submit: 'Thanh lý',
+    title: 'Thanh lý tài sản', sub: 'In theo List of no use & broken FA/EQ (BR-03-F15); không ghi tiền', submit: 'Thanh lý',
     html: `<div class="sect"><div class="st">Tài sản (trong kho, hỏng, thất lạc)</div><div data-picker></div><div style="height:10px"></div></div>
       <div class="sect"><div class="st">Phiếu thanh lý</div><div class="row2">${field('Ngày', inp('date', today(), 'date'), { req: true })}${field('Hình thức', sel('method', state.lists.disposalMethods, '', { empty: 'Chọn' }), { req: true })}</div>
-      ${field('Lý do', inp('reason', '', 'text', 'placeholder="Vd: Hỏng bo mạch, hết linh kiện thay thế"'))}<div class="row2">${field('Số quyết định', inp('decisionNo', '', 'text', 'placeholder="QĐ-2026-001"'))}${field('Người duyệt', empSel('approverId', ''))}</div>
+      ${field('Department', combo('dept', state.lists.depts, 'S-AD'))}${field('Lý do / Remark', inp('reason', '', 'text', 'placeholder="Vd: Hỏng bo mạch, hết linh kiện thay thế"'))}<div class="row2">${field('Số quyết định', inp('decisionNo', '', 'text', 'placeholder="QĐ-2026-001"'))}${field('Người duyệt', empSel('approverId', ''))}</div>
       ${field('Ghi chú', '<textarea name="note"></textarea>')}</div><label class="check"><input type="checkbox" name="print" checked><span>Mở biên bản thanh lý để in sau khi lưu</span></label>`,
     onMount(root) { assetPicker(root.querySelector('[data-picker]'), sortBy(pool, a => a.code), selected); },
     async onSubmit(root) {
       const ok = await confirmBox('Thanh lý tài sản?', `${selected.size} tài sản sẽ chuyển sang <b>Đã thanh lý</b> và rời khỏi danh sách đang quản lý.`, 'Thanh lý', true);
       if (!ok) return false;
-      const rec = await doDispose({ codes: selected, date: val(root, 'date'), method: val(root, 'method'), reason: val(root, 'reason'), decisionNo: val(root, 'decisionNo'), approverId: val(root, 'approverId'), note: val(root, 'note') });
+      const rec = await doDispose({ codes: selected, dept: val(root, 'dept'), date: val(root, 'date'), method: val(root, 'method'), reason: val(root, 'reason'), decisionNo: val(root, 'decisionNo'), approverId: val(root, 'approverId'), note: val(root, 'note') });
       toast(`Đã lập ${rec.no}`);
       if (val(root, 'print')) printDisposal(rec);
     },

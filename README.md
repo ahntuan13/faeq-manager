@@ -13,16 +13,16 @@ Chạy trên GitHub Pages (web tĩnh) + **Firebase** (đăng nhập + cơ sở d
 | Bảng điều khiển | Số tài sản theo tình trạng, việc cần xử lý (mượn quá hạn, hỏng chờ thanh lý, thất lạc, nhân viên nghỉ còn giữ tài sản, đợt kiểm kê chưa áp dụng, biên bản chưa có bản ký) |
 | Danh sách tài sản | Cột theo FA master list; nhóm theo Site Manager / vị trí-dự án / phòng ban / nhóm tài sản / người dùng; lọc theo nhóm, Type of FA (FA/EQ/OT), tình trạng khấu hao (còn / hết / không khấu hao, tính từ Months + Date of using, không ghi tiền); nhập-xuất Excel đúng form; chọn nhiều để in tem, cấp phát, luân chuyển |
 | Hồ sơ tài sản `#/a/<mã>` | Thông tin, người đang giữ, mã QR, thao tác nhanh, lịch sử đầy đủ; ghi kết quả kiểm kê khi có đợt đang mở |
-| Cấp phát & thu hồi | Phiếu Cấp phát (BBCP), Thu hồi (BBTH), Luân chuyển (BBLC), nhiều tài sản một phiếu, in biên bản, gắn link bản đã ký |
+| Cấp phát & luân chuyển | Cấp phát → in **IT Equipment Delivery Card (GA-IT-A10-1)**, mỗi thiết bị một thẻ. Luân chuyển sang dự án / phòng ban → thư ký nhập thông tin mới (**Changing**: From date, Current Location, User, Site Manager, Job for Dept.), danh sách tài sản giữ thông tin cũ và hiện thông tin mới ở các cột Changing cuối bảng cho tới khi Phụ trách tài sản **chốt**; in **Fixed Asset & Equipment Hand-over Memo**. Thu hồi → in memo phần Return to GA/EC. Gắn link bản đã ký |
 | Mượn trả | Cho mượn có hạn trả, cảnh báo quá hạn, nhận trả |
-| Thanh lý | Hình thức, lý do, số quyết định (không có tiền), biên bản thanh lý |
+| Thanh lý | Hình thức, lý do, số quyết định (không có tiền); in **List of no use & broken FA/EQ (BR-03-F15)**, A4 ngang |
 | Kiểm kê | Đợt kiểm kê theo phạm vi (tất cả / phòng ban / vị trí / loại), ghi Có mặt / Thiếu / Hỏng / Sai vị trí, áp dụng kết quả vào sổ, biên bản |
 | Nhân viên | Danh sách, tài sản đang giữ, in danh sách tài sản đang giữ, nhập-xuất Excel |
 | Báo cáo, Tem QR | Đếm theo phòng ban / loại / nhóm / vị trí / người giữ; in tem QR trên giấy decal A4 |
 | Danh mục, Mẫu biên bản | Loại tài sản (kèm tiền tố mã), phòng ban, vị trí, nhà cung cấp…; sửa chữ trên biên bản |
 | Phân quyền, Nhật ký, Cài đặt | Chỉ Quản trị |
 
-Vai trò: **Quản trị** (toàn quyền), **Phụ trách tài sản** (mọi nghiệp vụ, không vào Cài đặt / Phân quyền / Nhật ký), **Kiểm kê** (xem và ghi kết quả kiểm kê).
+Vai trò: **Quản trị** (toàn quyền), **Phụ trách tài sản** (mọi nghiệp vụ, chốt luân chuyển; không vào Cài đặt / Phân quyền / Nhật ký), **Thư ký** (nhập đề nghị luân chuyển, ghi kiểm kê; không tự cập nhật sổ), **Kiểm kê** (xem và ghi kết quả kiểm kê).
 
 Mã tài sản gợi ý theo kiểu mã TVE: `<tiền tố loại><mã site><5 số>`, ví dụ `PCHCM00001`, `SWHCM00012`. Tiền tố sửa trong Danh mục, mã site trong Cài đặt. Mã nhập tay (kể cả dạng cũ như `PC-200824HCM-0546`) vẫn dùng được.
 

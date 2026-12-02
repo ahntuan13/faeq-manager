@@ -5,7 +5,7 @@ import {
   empSel, exportXlsx, readXlsx, pickFile, logOp, histOp, nowIso, docId, genId, qrDataUrl, assetUrl, pad,
   keepFocus, GROUP_LABEL, depr, addMonths,
 } from './core.js';
-import { printAudit, printHolding, TEMPLATE_KINDS, DEFAULT_TEMPLATES, tpl, printMove } from './print.js';
+import { printAudit, printHolding, TEMPLATE_KINDS, DEFAULT_TEMPLATES, TEMPLATE_LABELS, TEMPLATE_MULTI, tpl, printMove } from './print.js';
 import { ui, labelDialog, moveForm, empLink } from './pages-ops.js';
 
 const U = (k, d) => (ui[k] = ui[k] || d);
@@ -311,28 +311,32 @@ export function pageTemplates(el) {
   const st = U('tpl', { kind: 'issue' });
   const rr = () => keepFocus(() => pageTemplates(el));
   const t = tpl(st.kind);
-  const fieldsByKind = { intro: 'Đoạn mở đầu', tableIntro: 'Câu trước bảng tài sản', terms: 'Cam kết, điều khoản (mỗi dòng một ý)', closing: 'Đoạn kết' };
-  const vars = { issue: '{ngayChu} {congTy} {soLuong}', return: '{ngayChu} {congTy} {soLuong}', transfer: '{ngayChu} {congTy} {soLuong}', dispose: '{ngayChu} {congTy} {soLuong} {soQD} {hinhThuc} {lyDo}', audit: '{ngayChu} {congTy} {soDot} {kyBaoCao} {nguoiKiem} {tomTat}', holding: '{ngayChu} {congTy} {soLuong} {nhanVien} {boPhan}' };
-  el.innerHTML = pageHead('Hệ thống', 'Mẫu biên bản', 'Sửa chữ trên biên bản in ra. Thông tin để trống thì khi in để dòng chấm cho viết tay.', `<button class="btn" data-x="reset">${icon('refresh')}Khôi phục mặc định</button><button class="btn" data-x="preview">${icon('print')}Xem thử</button><button class="btn pri" data-x="save">${icon('check')}Lưu mẫu</button>`) +
+  const keys = Object.keys(DEFAULT_TEMPLATES[st.kind]).filter(k => TEMPLATE_LABELS[k]);
+  const vars = { audit: '{ngayChu} {congTy} {soDot} {kyBaoCao} {nguoiKiem} {tomTat}', holding: '{ngayChu} {congTy} {soLuong} {nhanVien} {boPhan}' };
+  const notes = {
+    issue: 'In 1 thẻ cho mỗi thiết bị khi Cấp phát. Thông tin người nhận, máy, phần mềm lấy từ phiếu cấp phát.',
+    transfer: 'Dùng cho Luân chuyển (phần BORROW/ TRANSFER) và Thu hồi (phần RETURN TO GA/EC). In 1 memo cho mỗi thiết bị.',
+    dispose: 'Bảng thanh lý A4 ngang; cột Original cost để trống vì app không ghi tiền. Ô chữ ký: “Dòng 1 / Dòng 2”, ngăn cách các ô bằng |.',
+  };
+  el.innerHTML = pageHead('Hệ thống', 'Mẫu biên bản', 'Theo biểu mẫu ISO đang dùng. Sửa chữ cố định trên mẫu; dữ liệu phiếu tự điền khi in.', `<button class="btn" data-x="reset">${icon('refresh')}Khôi phục mặc định</button><button class="btn" data-x="preview">${icon('print')}Xem thử</button><button class="btn pri" data-x="save">${icon('check')}Lưu mẫu</button>`) +
     tabsHtml(Object.entries(TEMPLATE_KINDS).map(([k, l]) => ({ k, l })), st.kind) +
-    `<div class="card"><form class="bd" data-form>
-      <div class="row2">${field('Tiêu đề', inp('title', t.title))}${t.giver !== undefined ? `<div class="row2">${field('Gọi bên giao', inp('giver', t.giver))}${field('Gọi bên nhận', inp('receiver', t.receiver))}</div>` : '<div></div>'}</div>
-      ${Object.entries(fieldsByKind).map(([k, l]) => field(l, `<textarea name="${k}" rows="${k === 'terms' ? 5 : 2}">${h(t[k])}</textarea>`)).join('')}
-      ${field('Ô chữ ký', inp('signs', t.signs), { hint: 'Ngăn cách bằng dấu | , vd: BÊN GIAO|BÊN NHẬN|NGƯỜI DUYỆT. Họ tên tự điền theo phiếu.' })}
-      <div class="small muted">Biến dùng được: <span class="mono">${vars[st.kind]}</span></div></form></div>`;
+    `${notes[st.kind] ? `<div class="notice">${notes[st.kind]}</div>` : ''}<div class="card"><form class="bd" data-form>
+      ${keys.map(k => field(TEMPLATE_LABELS[k], TEMPLATE_MULTI.includes(k) && k !== 'signs' ? `<textarea name="${k}" rows="${k === 'noted' || k === 'terms' ? 5 : 3}">${h(t[k])}</textarea>` : inp(k, t[k]))).join('')}
+      ${vars[st.kind] ? `<div class="small muted">Biến dùng được: <span class="mono">${vars[st.kind]}</span></div>` : ''}</form></div>`;
   el.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { st.kind = b.dataset.tab; rr(); });
-  const read = () => { const f = el.querySelector('[data-form]'); const o = {}; ['title', 'giver', 'receiver', 'intro', 'tableIntro', 'terms', 'closing', 'signs'].forEach(k => { const x = f.querySelector(`[name=${k}]`); if (x) o[k] = x.value; }); return o; };
+  const read = () => { const f = el.querySelector('[data-form]'); const o = {}; keys.forEach(k => { const x = f.querySelector(`[name=${k}]`); if (x) o[k] = x.value; }); return o; };
   const X = {
     save: async () => { if (!can('lists.edit')) return toast('Không có quyền', true); const all = { ...(state.templates || {}), [st.kind]: read() }; try { await B().commit([{ op: 'set', path: 'config/templates', data: all }, logOp('Sửa mẫu biên bản', TEMPLATE_KINDS[st.kind])]); toast('Đã lưu mẫu'); } catch (e) { toast(errMsg(e), true); } },
-    reset: async () => { if (!await confirmBox('Khôi phục mẫu mặc định?', `Mẫu <b>${TEMPLATE_KINDS[st.kind]}</b> về như ban đầu.`)) return; const all = { ...(state.templates || {}) }; delete all[st.kind]; try { await B().commit([{ op: 'set', path: 'config/templates', data: all }]); toast('Đã khôi phục'); } catch (e) { toast(errMsg(e), true); } },
+    reset: async () => { if (!await confirmBox('Khôi phục mẫu mặc định?', `Mẫu <b>${h(TEMPLATE_KINDS[st.kind])}</b> về như file ISO ban đầu.`)) return; const all = { ...(state.templates || {}) }; delete all[st.kind]; try { await B().commit([{ op: 'set', path: 'config/templates', data: all }]); toast('Đã khôi phục'); } catch (e) { toast(errMsg(e), true); } },
     preview: () => {
       const saved = state.templates; state.templates = { ...(saved || {}), [st.kind]: read() };
-      const sample = { no: 'BBCP-2026-001', kind: ['issue', 'return', 'transfer'].includes(st.kind) ? st.kind : 'issue', date: today(), fromName: 'Nguyễn Văn A', fromTitle: 'Thủ kho', fromDept: 'S-AD', toName: 'Trần Thị B', toTitle: 'Kỹ sư', toDept: 'S-ED', dept: 'S-ED', location: 'HCM Office', condition: 'Tốt', reason: 'Nhân viên mới', approverName: 'Lê Văn C', items: [{ code: 'PCHCM00001', name: 'Laptop Dell Latitude 5540', serial: 'SN123', unit: 'cái', prevHolder: 'Phạm D' }] };
+      const item = { code: 'PCHCM01108', name: 'Lenovo ThinkPad Laptop', serial: 'PF4ABC12', brand: 'Lenovo', model: 'T14s G4', category: 'Laptop', qty: '1', dateUse: '2026-10-05', dateEnd: '2029-10-05', prevHolder: 'Nguyen Van A', prevLocation: 'HCM Office' };
       import('./print.js').then(P => {
-        if (st.kind === 'dispose') P.printDisposal({ ...sample, no: 'TL-2026-0001', method: 'Huỷ bỏ', reason: 'Hỏng bo mạch', decisionNo: 'QĐ-2026-001', items: [{ ...sample.items[0], prevStatus: 'broken' }] });
-        else if (st.kind === 'audit') P.printAudit({ no: 'KK-20261231', date: today(), auditorName: 'Nguyễn Văn A', period: 'Cả năm 2026', items: { PCHCM00001: { name: 'Laptop Dell Latitude 5540', location: 'HCM Office', holderName: 'Trần Thị B', result: 'present', note: '' } } });
-        else if (st.kind === 'holding') P.printHolding({ name: 'Trần Thị B', dept: 'S-ED' }, [{ code: 'PCHCM00001', name: 'Laptop Dell Latitude 5540', serial: 'SN123', location: 'HCM Office', status: 'in_use' }]);
-        else P.printMove(sample);
+        if (st.kind === 'issue') P.printMove({ no: 'BBCP-2026-001', kind: 'issue', date: today(), toName: 'Nguyen Nhat Nam', toDept: 'S-ED', fromName: '', items: [item], card: { deliveryFor: 'New staff', pcName: 'TVE-HCM-L108', config: 'i7 / 16GB / 512GB SSD', warranty: '36', software: { Windows: 'Windows 11 Pro', 'MS Office': 'Microsoft 365' } } });
+        else if (st.kind === 'transfer') P.printMove({ no: 'BBLC-2026-001', kind: 'transfer', date: today(), items: [{ ...item, old: { location: 'HCM Office', holderName: 'Nguyen Van A', siteManager: 'Tong Thi Thu Minh', job: '' }, new: { location: 'Murata', holderName: 'Tran Dang Quang', siteManager: 'Huynh Quang Nghia', job: '0207097' } }], memo: { purpose: 'Điều chuyển sang dự án Murata', secretary: 'Le Thi B' } });
+        else if (st.kind === 'dispose') P.printDisposal({ no: 'TL-2026-0001', dept: 'S-AD', date: today(), method: 'Huỷ bỏ', reason: 'Hỏng bo mạch', decisionNo: 'QĐ-2026-001', items: [{ ...item, prevStatus: 'broken', brokenAt: today(), holderName: 'Nguyen Van A', location: 'HCM Office' }] });
+        else if (st.kind === 'audit') P.printAudit({ no: 'KK-20261231', date: today(), auditorName: 'Nguyen Van A', period: 'Cả năm 2026', items: { PCHCM01108: { name: item.name, location: 'HCM Office', holderName: 'Tran Thi B', result: 'present', note: '' } } });
+        else P.printHolding({ name: 'Tran Thi B', dept: 'S-ED' }, [{ ...item, location: 'HCM Office', status: 'in_use' }]);
         state.templates = saved;
       });
     },
@@ -342,27 +346,29 @@ export function pageTemplates(el) {
 
 /* ================= USERS ================= */
 const PERM_ROWS = [
-  ['Xem danh sách, hồ sơ tài sản, quét tem', 1, 1, 1],
-  ['Thêm, sửa tài sản, báo hỏng / thất lạc, nhập Excel', 1, 1, 0],
-  ['Xoá tài sản nhập nhầm, xoá nhân viên', 1, 0, 0],
-  ['Cấp phát, thu hồi, luân chuyển, cho mượn, nhận trả', 1, 1, 0],
-  ['Thanh lý', 1, 1, 0],
-  ['Ghi kết quả kiểm kê', 1, 1, 1],
-  ['Tạo đợt, áp dụng kết quả vào sổ, xoá đợt kiểm kê', 1, 1, 0],
-  ['Thêm, sửa nhân viên', 1, 1, 0],
-  ['Báo cáo, tem QR, xuất Excel', 1, 1, 0],
-  ['Sửa danh mục, mẫu biên bản', 1, 1, 0],
-  ['Cài đặt, tài khoản, nhật ký thao tác', 1, 0, 0],
+  ['Xem danh sách, hồ sơ tài sản, quét tem', 1, 1, 1, 1],
+  ['Thêm, sửa tài sản, báo hỏng / thất lạc, nhập Excel', 1, 1, 0, 0],
+  ['Xoá tài sản nhập nhầm, xoá nhân viên', 1, 0, 0, 0],
+  ['Nhập đề nghị luân chuyển (Changing)', 1, 1, 1, 0],
+  ['Chốt / huỷ luân chuyển (cập nhật danh sách)', 1, 1, 0, 0],
+  ['Cấp phát, thu hồi, cho mượn, nhận trả', 1, 1, 0, 0],
+  ['Thanh lý', 1, 1, 0, 0],
+  ['Ghi kết quả kiểm kê', 1, 1, 1, 1],
+  ['Tạo đợt, áp dụng kết quả vào sổ, xoá đợt kiểm kê', 1, 1, 0, 0],
+  ['Thêm, sửa nhân viên', 1, 1, 0, 0],
+  ['Báo cáo, tem QR, xuất Excel', 1, 1, 0, 0],
+  ['Sửa danh mục, mẫu biên bản', 1, 1, 0, 0],
+  ['Cài đặt, tài khoản, nhật ký thao tác', 1, 0, 0, 0],
 ];
 export function pageUsers(el) {
   const st = U('users', { tab: 'acc' });
   const rr = () => keepFocus(() => pageUsers(el));
   const Us = sortBy(state.users, u => u.name);
   el.innerHTML = pageHead('Hệ thống', 'Phân quyền', 'Ai quét tem QR hay mở link web app cũng phải đăng nhập. Mỗi tài khoản một vai trò.', `<button class="btn pri" data-add>${icon('plus')}Thêm tài khoản</button>`) +
-    tabsHtml([{ k: 'acc', l: 'Tài khoản', n: Us.length }, { k: 'roles', l: 'Vai trò', n: 3 }], st.tab) +
-    (st.tab === 'acc' ? `<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Tài khoản</th><th>Vai trò</th><th class="hide-m">Nhân viên</th><th class="hide-m">Đăng nhập gần nhất</th><th>Trạng thái</th><th></th></tr></thead><tbody>${Us.map(u => `<tr><td><div style="display:flex;gap:9px;align-items:center"><span class="avatar">${initials(u.name)}</span><div><div class="t1">${h(u.name)}${u.id === state.user.uid ? ' <span class="muted">(bạn)</span>' : ''}</div><div class="t2">${h(u.email)}</div></div></div></td><td><span class="badge b-${u.role === 'admin' ? 'on_loan' : u.role === 'manager' ? 'in_use' : 'in_stock'}">${h(ROLES[u.role] || u.role)}</span></td><td class="hide-m">${empLink(u.employeeId, (empById(u.employeeId) || {}).name || '')}</td><td class="hide-m">${fmtDateTime(u.lastLogin)}</td><td>${u.active !== false ? '<span class="badge b-in_use">Đang dùng</span>' : '<span class="badge b-closed">Đã khoá</span>'}</td><td><button class="btn sm" data-edit="${h(u.id)}">${icon('edit')}Sửa</button></td></tr>`).join('')}</tbody></table></div></div>
+    tabsHtml([{ k: 'acc', l: 'Tài khoản', n: Us.length }, { k: 'roles', l: 'Vai trò', n: 4 }], st.tab) +
+    (st.tab === 'acc' ? `<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Tài khoản</th><th>Vai trò</th><th class="hide-m">Nhân viên</th><th class="hide-m">Đăng nhập gần nhất</th><th>Trạng thái</th><th></th></tr></thead><tbody>${Us.map(u => `<tr><td><div style="display:flex;gap:9px;align-items:center"><span class="avatar">${initials(u.name)}</span><div><div class="t1">${h(u.name)}${u.id === state.user.uid ? ' <span class="muted">(bạn)</span>' : ''}</div><div class="t2">${h(u.email)}</div></div></div></td><td><span class="badge b-${u.role === 'admin' ? 'on_loan' : u.role === 'manager' ? 'in_use' : u.role === 'secretary' ? 'lost' : 'in_stock'}">${h(ROLES[u.role] || u.role)}</span></td><td class="hide-m">${empLink(u.employeeId, (empById(u.employeeId) || {}).name || '')}</td><td class="hide-m">${fmtDateTime(u.lastLogin)}</td><td>${u.active !== false ? '<span class="badge b-in_use">Đang dùng</span>' : '<span class="badge b-closed">Đã khoá</span>'}</td><td><button class="btn sm" data-edit="${h(u.id)}">${icon('edit')}Sửa</button></td></tr>`).join('')}</tbody></table></div></div>
       <div class="notice" style="margin-top:14px"><b>Quên mật khẩu:</b> người dùng bấm “Quên mật khẩu?” ở trang đăng nhập, hoặc Quản trị bấm Sửa → “Gửi email đặt lại mật khẩu”. Firebase gửi link đặt lại tới email tài khoản.</div>`
-      : `<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Quyền</th><th>Quản trị</th><th>Phụ trách tài sản</th><th>Kiểm kê</th></tr></thead><tbody>${PERM_ROWS.map(r => `<tr><td>${h(r[0])}</td>${r.slice(1).map(x => `<td>${x ? '<b style="color:var(--good)">✓</b>' : '<span class="muted">—</span>'}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`);
+      : `<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Quyền</th><th>Quản trị</th><th>Phụ trách tài sản</th><th>Thư ký</th><th>Kiểm kê</th></tr></thead><tbody>${PERM_ROWS.map(r => `<tr><td>${h(r[0])}</td>${r.slice(1).map(x => `<td>${x ? '<b style="color:var(--good)">✓</b>' : '<span class="muted">—</span>'}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`);
   el.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { st.tab = b.dataset.tab; rr(); });
   el.querySelector('[data-add]').onclick = () => userDrawer(null);
   el.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => userDrawer(state.users.find(u => u.id === b.dataset.edit)));

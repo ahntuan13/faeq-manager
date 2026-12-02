@@ -13,7 +13,7 @@ const ROUTES = {
   dashboard: [pageDashboard, null, 'dashboard'],
   assets: [pageAssets, null, 'assets'],
   a: [pageAsset, null, 'assets'],
-  moves: [pageMoves, 'move', 'moves'],
+  moves: [pageMoves, 'moves', 'moves'],
   loans: [pageLoans, 'move', 'loans'],
   disposals: [pageDisposals, 'move', 'disposals'],
   audits: [pageAudits, null, 'audits'],
@@ -29,7 +29,7 @@ const ROUTES = {
 };
 const NAV = [
   ['Tổng quan', [['dashboard', 'home', 'Bảng điều khiển']]],
-  ['Tài sản', [['assets', 'box', 'Danh sách tài sản'], ['moves', 'swap', 'Cấp phát & thu hồi'], ['loans', 'clock', 'Mượn trả'], ['disposals', 'trash', 'Thanh lý'], ['audits', 'check', 'Kiểm kê']]],
+  ['Tài sản', [['assets', 'box', 'Danh sách tài sản'], ['moves', 'swap', 'Cấp phát & luân chuyển'], ['loans', 'clock', 'Mượn trả'], ['disposals', 'trash', 'Thanh lý'], ['audits', 'check', 'Kiểm kê']]],
   ['Nhân sự', [['employees', 'users', 'Nhân viên']]],
   ['Báo cáo', [['reports', 'chart', 'Báo cáo'], ['labels', 'qr', 'Tem QR']]],
   ['Hệ thống', [['lists', 'list', 'Danh mục'], ['templates', 'doc', 'Mẫu biên bản'], ['users', 'shield', 'Phân quyền'], ['logs', 'pulse', 'Nhật ký'], ['settings', 'gear', 'Cài đặt']]],
@@ -163,8 +163,8 @@ function renderShell() {
   <div class="main"><header class="top"><button class="icon-btn menu-btn" data-menu aria-label="Menu">${icon('menu')}</button>
     <div class="search">${icon('search')}<input type="search" placeholder="Tìm tài sản, nhân viên, trang" data-gs><div class="results hidden" data-gr></div></div>
     <span class="sp"></span><span class="small muted hide-m" style="white-space:nowrap">${new Date().toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })}</span>
-    ${can('asset.edit') || can('move') ? `<div style="position:relative"><button class="btn pri" data-new>${icon('plus')}Tạo mới</button><div class="menu hidden" data-newmenu>
-      ${can('asset.edit') ? '<button data-n="asset">Thêm tài sản</button>' : ''}${can('move') ? '<button data-n="issue">Cấp phát</button><button data-n="return">Thu hồi</button><button data-n="transfer">Luân chuyển</button><button data-n="loan">Cho mượn</button><button data-n="dispose">Thanh lý</button>' : ''}</div></div>` : ''}
+    ${can('asset.edit') || can('move') || can('move.request') ? `<div style="position:relative"><button class="btn pri" data-new>${icon('plus')}Tạo mới</button><div class="menu hidden" data-newmenu>
+      ${can('asset.edit') ? '<button data-n="asset">Thêm tài sản</button>' : ''}${can('move') ? '<button data-n="issue">Cấp phát</button>' : ''}${can('move.request') ? '<button data-n="transfer">Luân chuyển</button>' : ''}${can('move') ? '<button data-n="return">Thu hồi</button><button data-n="loan">Cho mượn</button><button data-n="dispose">Thanh lý</button>' : ''}</div></div>` : ''}
     <div class="user-chip" data-user><span class="avatar">${initials(p.name)}</span><div><b>${h(p.name)}</b><span>${h(ROLES[p.role] || p.role)}</span></div>
       <div class="menu hidden" data-usermenu><div class="small muted" style="padding:6px 10px">${h(p.email || state.user.email)}</div>${demo ? '' : '<button data-u="pw">Đổi mật khẩu (gửi email)</button>'}<button data-u="out">Đăng xuất</button></div></div>
   </header><main class="content" id="page"></main></div></div>`;
@@ -216,6 +216,7 @@ function updateNav() {
   const t = today();
   const counts = {
     assets: state.assets.filter(a => a.status !== 'disposed').length,
+    moves: [state.transfers.filter(x => x.status === 'pending').length, true],
     loans: [state.loans.filter(l => l.status === 'open' && l.due < t).length, true],
     disposals: [state.assets.filter(a => a.status === 'broken').length, true],
     audits: state.audits.filter(a => a.status === 'open').length,

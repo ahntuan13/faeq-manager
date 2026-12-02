@@ -4,7 +4,7 @@ export const STATUS = { in_stock: 'Trong kho', in_use: 'Đang sử dụng', on_l
 export const STATUS_COLOR = { in_stock: '#2b6fd6', in_use: '#1f9d55', on_loan: '#6D54E0', broken: '#d93b3b', lost: '#c77700', disposed: '#b4b3c2' };
 export const KIND = { issue: 'Cấp phát', return: 'Thu hồi', transfer: 'Luân chuyển' };
 export const KIND_PREFIX = { issue: 'BBCP', return: 'BBTH', transfer: 'BBLC' };
-export const ROLES = { admin: 'Quản trị', manager: 'Phụ trách tài sản', auditor: 'Kiểm kê' };
+export const ROLES = { admin: 'Quản trị', manager: 'Phụ trách tài sản', secretary: 'Thư ký (site / phòng ban)', auditor: 'Kiểm kê' };
 // Type of FA (cột F trong FA master list)
 export const GROUPS = ['FA', 'EQ', 'OT'];
 export const GROUP_LABEL = { FA: 'FA – Tài sản cố định', EQ: 'EQ – Công cụ dụng cụ', OT: 'OT – Khác' };
@@ -95,7 +95,9 @@ export function emit() {
 
 /* ---------------- permissions ---------------- */
 const PERMS = {
-  manager: ['asset.edit', 'move', 'audit.manage', 'audit.record', 'employee.edit', 'lists.edit', 'reports'],
+  manager: ['asset.edit', 'move', 'move.request', 'moves', 'audit.manage', 'audit.record', 'employee.edit', 'lists.edit', 'reports'],
+  // Thư ký: chỉ nhập đề nghị thay đổi (luân chuyển); Phụ trách tài sản / Quản trị chốt mới cập nhật sổ
+  secretary: ['move.request', 'moves', 'audit.record'],
   auditor: ['audit.record'],
 };
 export function can(action) {
@@ -404,7 +406,7 @@ export async function doMove(kind, f) {
   const no = await nextNo(KIND_PREFIX[kind]);
   const giver = f.fromId ? empById(f.fromId) : null;
   const approver = f.approverId ? empById(f.approverId) : null;
-  const items = codes.map(c => { const a = assetByCode(c); return { code: c, name: a.name, serial: a.serial || '', unit: a.unit || '', category: a.category || '', prevHolder: a.holderName || '', prevLocation: a.location || '' }; });
+  const items = codes.map(c => { const a = assetByCode(c); return { code: c, name: a.name, serial: a.serial || '', unit: a.unit || '', category: a.category || '', brand: a.brand || '', model: a.model || '', qty: a.qty || '1', dateUse: a.dateUse || '', prevHolder: a.holderName || '', prevLocation: a.location || '', prevSiteManager: a.siteManager || '', prevJob: a.job || '' }; });
   const dept = kind === 'return' ? '' : (f.dept || (to && to.dept) || '');
   const location = f.location || (kind === 'return' ? state.settings.warehouse : '') || '';
   const rec = {
@@ -414,14 +416,14 @@ export async function doMove(kind, f) {
     fromTitle: giver ? giver.title || '' : '', fromDept: giver ? giver.dept || '' : '',
     dept, location, siteManager: f.siteManager || '', condition: f.condition || '', reason: f.reason || '', note: f.note || '',
     approverId: approver ? approver.id : '', approverName: approver ? approver.name : '',
-    signedUrl: '', at: nowIso(), by: who().name,
+    signedUrl: '', status: 'done', card: f.card || null, memo: f.memo || null, at: nowIso(), by: who().name,
   };
   const ops = [{ op: 'set', path: 'transfers/' + no, data: rec }];
   for (const it of items) {
     const a = assetByCode(it.code);
     let upd;
-    if (kind === 'return') upd = { status: f.broken ? 'broken' : 'in_stock', holderId: '', holderName: '', dept: '', location: location || a.location || '', siteManager: '' };
-    else upd = { status: 'in_use', holderId: to ? to.id : '', holderName: to ? to.name : '', dept, location: location || (kind === 'transfer' ? a.location || '' : ''), siteManager: f.siteManager || a.siteManager || '' };
+    if (kind === 'return') upd = { status: f.broken ? 'broken' : 'in_stock', holderId: '', holderName: '', dept: '', location: location || a.location || '', ...(f.broken ? { brokenAt: f.date } : {}) };
+    else upd = { status: 'in_use', holderId: to ? to.id : '', holderName: to ? to.name : '', dept, location: location || (kind === 'transfer' ? a.location || '' : ''), siteManager: f.siteManager || a.siteManager || '', ...(f.job ? { job: f.job } : {}) };
     if (f.condition) upd.condition = f.condition;
     ops.push(assetMerge(it.code, upd));
     const title = kind === 'issue' ? 'Cấp phát' : kind === 'return' ? 'Thu hồi' : 'Luân chuyển';
@@ -467,6 +469,7 @@ export async function doLoanReturn(loan, f) {
 export async function setStatus(code, status, note) {
   const a = assetByCode(code);
   const upd = { status };
+  if (status === 'broken') upd.brokenAt = today();
   const titles = { broken: 'Báo hỏng', lost: 'Báo thất lạc', in_stock: 'Tìm thấy, nhập lại kho' };
   if (status === 'in_stock') Object.assign(upd, { holderId: '', holderName: '', dept: '', location: state.settings.warehouse || a.location || '' });
   await B().commit([assetMerge(code, upd), histOp(code, status === 'in_stock' ? 'create' : status, titles[status] || STATUS[status], note || ''), logOp(titles[status] || 'Đổi tình trạng', code, note || '')]);
@@ -477,8 +480,8 @@ export async function doDispose(f) {
   if (!f.date || !f.method) throw new Error('Nhập ngày và hình thức thanh lý.');
   const no = await nextNo('TL', 4);
   const approver = f.approverId ? empById(f.approverId) : null;
-  const items = codes.map(c => { const a = assetByCode(c); return { code: c, name: a.name, serial: a.serial || '', unit: a.unit || '', category: a.category || '', prevStatus: a.status }; });
-  const rec = { no, date: f.date, method: f.method, reason: f.reason || '', decisionNo: f.decisionNo || '', approverId: approver ? approver.id : '', approverName: approver ? approver.name : '', note: f.note || '', items, signedUrl: '', at: nowIso(), by: who().name };
+  const items = codes.map(c => { const a = assetByCode(c); return { code: c, name: a.name, serial: a.serial || '', unit: a.unit || '', category: a.category || '', prevStatus: a.status, qty: a.qty || '1', brand: a.brand || '', supplier: a.supplier || '', dateUse: a.dateUse || '', dateEnd: a.dateEnd || addMonths(a.dateUse, a.months) || '', brokenAt: a.brokenAt || '', holderName: a.holderName || '', location: a.location || '', group: a.group || '' }; });
+  const rec = { no, dept: f.dept || '', date: f.date, method: f.method, reason: f.reason || '', decisionNo: f.decisionNo || '', approverId: approver ? approver.id : '', approverName: approver ? approver.name : '', note: f.note || '', items, signedUrl: '', at: nowIso(), by: who().name };
   const ops = [{ op: 'set', path: 'disposals/' + no, data: rec }];
   for (const it of items) {
     ops.push(assetMerge(it.code, { status: 'disposed', holderId: '', holderName: '', disposalNo: no, disposedAt: f.date }));
@@ -499,4 +502,76 @@ export function keepFocus(fn) {
   const s = k ? ae.selectionStart : 0;
   fn();
   if (k) { const i = document.querySelector(`[data-keep="${k}"]`); if (i) { i.focus(); try { i.setSelectionRange(s, s); } catch (e) { /* ignore */ } } }
+}
+
+
+/* ---------------- Luân chuyển: đề nghị thay đổi (Changing) → chốt mới cập nhật sổ ---------------- */
+export const CHANGE_FIELDS = [['location', 'Current Location'], ['holderName', 'User'], ['siteManager', 'Site Manager'], ['job', 'Job for Dept.']];
+export const pendingChange = a => (a && a.change && a.change.no ? a.change : null);
+export async function requestTransfer(f) {
+  const codes = [...f.codes];
+  if (!codes.length) throw new Error('Chọn ít nhất một tài sản.');
+  if (!f.fromDate) throw new Error('Nhập From date.');
+  if (!CHANGE_FIELDS.some(([k]) => f[k])) throw new Error('Nhập ít nhất một thông tin thay đổi (Location, User, Site Manager hoặc Job).');
+  const busy = codes.filter(c => pendingChange(assetByCode(c)));
+  if (busy.length) throw new Error(`Tài sản đang có thay đổi chờ chốt: ${busy.join(', ')}. Chốt hoặc huỷ phiếu đó trước.`);
+  const emp = f.holderName ? state.employees.find(e => norm(e.name) === norm(f.holderName)) : null;
+  const no = await nextNo('BBLC');
+  const items = codes.map(c => {
+    const a = assetByCode(c);
+    const old = { location: a.location || '', holderName: a.holderName || '', holderId: a.holderId || '', siteManager: a.siteManager || '', job: a.job || '', dept: a.dept || '' };
+    const nw = { ...old };
+    for (const [k] of CHANGE_FIELDS) if (f[k]) nw[k] = f[k];
+    if (f.holderName) { nw.holderId = emp ? emp.id : ''; nw.dept = f.dept || (emp && emp.dept) || old.dept; }
+    else if (f.dept) nw.dept = f.dept;
+    return { code: c, name: a.name, serial: a.serial || '', brand: a.brand || '', model: a.model || '', category: a.category || '', qty: a.qty || '1', unit: a.unit || '', old, new: nw, prevHolder: old.holderName, prevLocation: old.location };
+  });
+  const rec = {
+    no, kind: 'transfer', status: 'pending', date: f.fromDate, items,
+    fromName: [...new Set(items.map(i => i.old.holderName).filter(Boolean))].join(', '),
+    toName: f.holderName || '', toId: emp ? emp.id : '', location: f.location || '', siteManager: f.siteManager || '', job: f.job || '', dept: f.dept || '',
+    memo: f.memo || {}, reason: (f.memo && f.memo.purpose) || '', note: f.note || '', signedUrl: '', at: nowIso(), by: who().name,
+  };
+  const ops = [{ op: 'set', path: 'transfers/' + no, data: rec }];
+  for (const it of items) {
+    ops.push({ op: 'merge', path: 'assets/' + docId(it.code), data: { change: { no, fromDate: f.fromDate, ...Object.fromEntries(CHANGE_FIELDS.map(([k]) => [k, it.new[k]])), holderId: it.new.holderId, dept: it.new.dept, by: who().name, at: nowIso() }, updatedAt: nowIso() } });
+    ops.push(histOp(it.code, 'transfer', 'Đề nghị luân chuyển (chờ chốt)', diffText(it.old, it.new), no, f.fromDate));
+  }
+  ops.push(logOp('Đề nghị luân chuyển', no, codes.join(', ')));
+  await B().commit(ops);
+  return rec;
+}
+export function diffText(o, n) {
+  return CHANGE_FIELDS.filter(([k]) => (o[k] || '') !== (n[k] || '')).map(([k, l]) => `${l}: ${o[k] || '—'} → ${n[k] || '—'}`).join(' · ') || 'Không đổi';
+}
+export async function confirmTransfer(rec) {
+  if (rec.status !== 'pending') throw new Error('Phiếu không ở trạng thái chờ chốt.');
+  const ops = [];
+  const done = [];
+  for (const it of rec.items) {
+    const a = assetByCode(it.code);
+    if (!a) continue;
+    const ch = pendingChange(a);
+    const nw = ch && ch.no === rec.no ? { ...it.new, ...Object.fromEntries(CHANGE_FIELDS.map(([k]) => [k, ch[k] ?? it.new[k]])), holderId: ch.holderId ?? it.new.holderId, dept: ch.dept ?? it.new.dept } : it.new;
+    const old = { location: a.location || '', holderName: a.holderName || '', siteManager: a.siteManager || '', job: a.job || '' };
+    let status = a.status;
+    if (['in_use', 'in_stock'].includes(a.status)) status = nw.holderName ? 'in_use' : 'in_stock';
+    ops.push({ op: 'merge', path: 'assets/' + docId(it.code), data: { location: nw.location, holderName: nw.holderName, holderId: nw.holderId || '', siteManager: nw.siteManager, job: nw.job, dept: nw.dept || '', status, change: null, lastChangeAt: rec.date, updatedAt: nowIso() } });
+    ops.push(histOp(it.code, 'transfer', 'Luân chuyển (đã chốt)', diffText(old, nw), rec.no, rec.date));
+    done.push({ ...it, old: { ...it.old, ...old }, new: nw });
+  }
+  ops.push({ op: 'merge', path: 'transfers/' + rec.no, data: { status: 'done', items: done.length ? done : rec.items, confirmedAt: nowIso(), confirmedBy: who().name } });
+  ops.push(logOp('Chốt luân chuyển', rec.no, rec.items.map(i => i.code).join(', ')));
+  await B().commit(ops);
+}
+export async function cancelTransfer(rec, reason = '') {
+  const ops = [];
+  for (const it of rec.items) {
+    const a = assetByCode(it.code);
+    if (a && pendingChange(a) && a.change.no === rec.no) ops.push({ op: 'merge', path: 'assets/' + docId(it.code), data: { change: null, updatedAt: nowIso() } });
+    ops.push(histOp(it.code, 'transfer', 'Huỷ đề nghị luân chuyển', reason, rec.no));
+  }
+  ops.push({ op: 'merge', path: 'transfers/' + rec.no, data: { status: 'cancelled', cancelledAt: nowIso(), cancelledBy: who().name, cancelReason: reason } });
+  ops.push(logOp('Huỷ luân chuyển', rec.no, reason));
+  await B().commit(ops);
 }

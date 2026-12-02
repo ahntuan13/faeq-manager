@@ -1,7 +1,7 @@
 rules_version = '2';
 // Quản lý tài sản — Firestore security rules.
 // Dán toàn bộ file này vào Firebase console → Firestore Database → Rules → Publish.
-// Vai trò lưu ở users/{uid}.role: admin | manager | auditor. Tài khoản active == false bị chặn hết.
+// Vai trò lưu ở users/{uid}.role: admin | manager | secretary | auditor. Tài khoản active == false bị chặn hết.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -12,6 +12,8 @@ service cloud.firestore {
     function role() { return prof().role; }
     function isAdmin() { return active() && role() == 'admin'; }
     function isManager() { return active() && (role() == 'admin' || role() == 'manager'); }
+    function isSecretary() { return active() && role() == 'secretary'; }
+    function onlyKeys(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
     function appExists() { return exists(/databases/$(database)/documents/meta/app); }
 
     // Public marker: tells the login page whether the first admin was created (+ login note, company name).
@@ -41,7 +43,10 @@ service cloud.firestore {
     // Shared data: every active account reads; managers write; only admin deletes assets/employees.
     match /assets/{id} {
       allow read: if active();
-      allow create, update: if isManager();
+      allow create: if isManager();
+      // Thư ký chỉ ghi đề nghị thay đổi (field change); chốt / huỷ do Phụ trách tài sản
+      allow update: if isManager() || (isSecretary() && onlyKeys(['change', 'updatedAt'])
+                       && (resource.data.get('change', null) == null) && request.resource.data.change != null);
       allow delete: if isAdmin();
     }
     match /employees/{id} {
@@ -51,7 +56,8 @@ service cloud.firestore {
     }
     match /transfers/{id} {
       allow read: if active();
-      allow create, update: if isManager();
+      allow create: if isManager() || (isSecretary() && request.resource.data.kind == 'transfer' && request.resource.data.status == 'pending');
+      allow update: if isManager();
       allow delete: if isAdmin();
     }
     match /loans/{id} {
@@ -66,18 +72,18 @@ service cloud.firestore {
     }
     match /history/{id} {
       allow read: if active();
-      allow create: if isManager();
+      allow create: if isManager() || isSecretary();
       allow update, delete: if false;
     }
     match /counters/{id} {
-      allow read, write: if isManager();
+      allow read, write: if isManager() || (isSecretary() && id.matches('BBLC-.*'));
     }
     // Audits: managers create/apply/delete; auditors may only record results while the round is open.
     match /audits/{id} {
       allow read: if active();
       allow create, delete: if isManager();
       allow update: if isManager()
-        || (active() && role() == 'auditor' && resource.data.status == 'open'
+        || (active() && (role() == 'auditor' || role() == 'secretary') && resource.data.status == 'open'
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['items', 'updatedAt']));
     }
     match /config/{doc} {
