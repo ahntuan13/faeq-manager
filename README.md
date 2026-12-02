@@ -1,70 +1,68 @@
-# TAIKISHA FA Manager
+# Quản lý tài sản · TVE-HCM
 
-Web quản lý tài sản cố định (Fixed Asset), được build từ file `FA_master_list_-Jun_2026-F.xlsm`.
-Đây là ứng dụng **tĩnh** (static site) — không cần server/backend, chạy được trực tiếp bằng
-cách mở `index.html`, hoặc host miễn phí trên **GitHub Pages**.
+Web app quản lý thiết bị của Taikisha Vietnam Engineering – Chi nhánh HCM: ai đang giữ, đặt ở đâu, tình trạng ra sao, đã qua tay những ai. Mỗi thiết bị có một tem QR; quét bằng điện thoại sẽ mở đúng hồ sơ thiết bị (phải đăng nhập).
+
+App **không lưu số tiền** (nguyên giá, khấu hao, giá trị còn lại) và **không có bảo trì / bảo hành**. Thiết bị hỏng chuyển sang *Hỏng* rồi thanh lý.
+
+Chạy trên GitHub Pages (web tĩnh) + **Firebase** (đăng nhập + cơ sở dữ liệu Firestore). Dữ liệu không nằm trong repo.
+
+## Chức năng
+
+| Mục | Nội dung |
+| --- | --- |
+| Bảng điều khiển | Số tài sản theo tình trạng, việc cần xử lý (mượn quá hạn, hỏng chờ thanh lý, thất lạc, nhân viên nghỉ còn giữ tài sản, đợt kiểm kê chưa áp dụng, biên bản chưa có bản ký) |
+| Danh sách tài sản | Lọc theo tình trạng / loại / nhóm TSCĐ-CCDC / phòng ban / vị trí, thêm, nhân bản, nhập-xuất Excel, chọn nhiều để in tem hoặc cấp phát |
+| Hồ sơ tài sản `#/a/<mã>` | Thông tin, người đang giữ, mã QR, thao tác nhanh, lịch sử đầy đủ; ghi kết quả kiểm kê khi có đợt đang mở |
+| Cấp phát & thu hồi | Phiếu Cấp phát (BBCP), Thu hồi (BBTH), Luân chuyển (BBLC), nhiều tài sản một phiếu, in biên bản, gắn link bản đã ký |
+| Mượn trả | Cho mượn có hạn trả, cảnh báo quá hạn, nhận trả |
+| Thanh lý | Hình thức, lý do, số quyết định (không có tiền), biên bản thanh lý |
+| Kiểm kê | Đợt kiểm kê theo phạm vi (tất cả / phòng ban / vị trí / loại), ghi Có mặt / Thiếu / Hỏng / Sai vị trí, áp dụng kết quả vào sổ, biên bản |
+| Nhân viên | Danh sách, tài sản đang giữ, in danh sách tài sản đang giữ, nhập-xuất Excel |
+| Báo cáo, Tem QR | Đếm theo phòng ban / loại / nhóm / vị trí / người giữ; in tem QR trên giấy decal A4 |
+| Danh mục, Mẫu biên bản | Loại tài sản (kèm tiền tố mã), phòng ban, vị trí, nhà cung cấp…; sửa chữ trên biên bản |
+| Phân quyền, Nhật ký, Cài đặt | Chỉ Quản trị |
+
+Vai trò: **Quản trị** (toàn quyền), **Phụ trách tài sản** (mọi nghiệp vụ, không vào Cài đặt / Phân quyền / Nhật ký), **Kiểm kê** (xem và ghi kết quả kiểm kê).
+
+Mã tài sản gợi ý theo kiểu mã TVE: `<tiền tố loại><mã site><5 số>`, ví dụ `PCHCM00001`, `SWHCM00012`. Tiền tố sửa trong Danh mục, mã site trong Cài đặt. Mã nhập tay (kể cả dạng cũ như `PC-200824HCM-0546`) vẫn dùng được.
+
+## Cài đặt Firebase (làm một lần, khoảng 10 phút)
+
+Khi `js/firebase-config.js` còn để `null`, app chạy ở **chế độ dùng thử**: dữ liệu chỉ nằm trong trình duyệt đang mở.
+
+1. Vào <https://console.firebase.google.com> → **Add project** → đặt tên, ví dụ `qlts-tve-hcm` (có thể tắt Google Analytics).
+2. **Build → Authentication → Get started → Sign-in method → Email/Password → Enable → Save.**
+3. **Authentication → Settings → Authorized domains → Add domain:** `ahntuan13.github.io`.
+4. **Build → Firestore Database → Create database** → chọn location `asia-southeast1` (Singapore) → **Production mode**.
+5. **Firestore → Rules:** xoá nội dung cũ, dán toàn bộ file [`firestore.rules`](firestore.rules) → **Publish**.
+6. **Project settings (bánh răng) → General → Your apps → biểu tượng `</>` (Web)** → đặt tên app → **Register app** → copy khối `firebaseConfig`.
+7. Dán khối đó vào `js/firebase-config.js` (thay `null`), commit lên `main`.
+8. Mở <https://ahntuan13.github.io/faeq-manager/> → màn hình **Thiết lập lần đầu** → tạo tài khoản Quản trị đầu tiên. Sau đó vào **Phân quyền** tạo tài khoản cho người khác.
+
+Gói miễn phí (Spark) đủ cho vài nghìn thiết bị. Web config không phải mật khẩu; bảo mật nằm ở đăng nhập + `firestore.rules`. Mỗi người nên có tài khoản riêng.
+
+## Bắt đầu dùng
+
+1. **Cài đặt:** tên công ty, địa chỉ, mã site (`HCM`), kho mặc định, khổ tem A4.
+2. **Danh mục:** loại tài sản + tiền tố mã, phòng ban, vị trí.
+3. **Nhân viên:** thêm tay hoặc *Nhập từ Excel* (có file mẫu). Đánh dấu người *Quản lý kho*.
+4. **Tài sản:** thêm tay hoặc *Nhập từ Excel* (có file mẫu; có *Mã NV người sử dụng* thì tài sản vào *Đang sử dụng*).
+5. **Tem QR:** chọn tài sản → In tem → chọn ô bắt đầu (dùng tiếp tờ decal in dở). In tỉ lệ 100%.
 
 ## Cấu trúc
 
 ```
-fa-app/
-├── index.html          Trang chủ (tương đương sheet INDEX)
-├── data.html            Data chung = sheet Data + FA-Report gộp lại
-├── broken.html           Ghi nhận & xem thiết bị hỏng (upload PDF)
-├── lost.html             Ghi nhận & xem tài sản thất lạc (upload PDF)
-├── record.html           Lịch sử cấp phát (sheet Record)
-├── search.html           Tra cứu theo Site Manager (sheet Search + Secretary_Record)
-├── iso.html              Trung tâm biểu mẫu ISO + thư viện PDF đã tải lên
-├── assets/
-│   ├── css/style.css
-│   ├── js/               common.js, data.js, broken.js, lost.js
-│   └── data/              master.js, broken.js, record.js, lost.js — dữ liệu gốc
-│                           từ file Excel, nhúng sẵn dạng JS (không cần server để đọc)
-└── README.md
+index.html              trang duy nhất (hash routing: #/assets, #/a/<mã>, …)
+css/app.css
+js/firebase-config.js   web config Firebase (null = dùng thử)
+js/backend.js           Firebase Auth + Firestore, hoặc localStorage khi dùng thử
+js/core.js              trạng thái, hằng số, tiện ích, thao tác ghi dữ liệu
+js/pages-ops.js         tổng quan, tài sản, cấp phát/thu hồi, mượn trả, thanh lý
+js/pages-admin.js       kiểm kê, nhân viên, báo cáo, tem QR, danh mục, mẫu, phân quyền, nhật ký, cài đặt
+js/print.js             biên bản và tem QR (mở cửa sổ in)
+firestore.rules         quy tắc bảo mật Firestore
 ```
 
-## Dữ liệu & lưu trữ
+Collections Firestore: `assets` (id = mã tài sản), `employees` (id = mã NV), `transfers`, `loans`, `disposals`, `audits`, `history`, `config/{lists,settings,templates}`, `users`, `logs`, `counters`, `meta/app`.
 
-- Dữ liệu gốc (Data, FA-Report, Broken, Record...) được trích xuất 1 lần từ file Excel và
-  nhúng thẳng vào `assets/data/*.js` — mở trang là thấy ngay, không cần upload lại file Excel.
-- Các thao tác **mới** (nhập tài sản mới, ghi nhận thiết bị hỏng/thất lạc, tải PDF lên) được
-  lưu trong **IndexedDB của trình duyệt** (không có backend). Nghĩa là:
-  - Dữ liệu mới **chỉ lưu trên máy/trình duyệt** đang thao tác, không tự động đồng bộ cho người khác.
-  - Xóa dữ liệu trình duyệt (clear browsing data) sẽ mất các bản ghi mới này.
-  - Nếu cần nhiều người cùng nhập liệu và đồng bộ dữ liệu thật, cần bổ sung một backend
-    (ví dụ: Google Sheets API, Firebase, hoặc một API nội bộ) — phần này ứng dụng hiện chưa có.
-
-## Cách xem thử ngay (không cần deploy)
-
-Mở trực tiếp `index.html` bằng trình duyệt (Chrome/Edge). Toàn bộ tính năng xem dữ liệu
-hoạt động bình thường qua giao thức `file://`.
-
-## Deploy lên GitHub Pages
-
-1. Tạo 1 repository mới trên GitHub, ví dụ `fa-manager`.
-2. Copy toàn bộ nội dung thư mục `fa-app/` (không copy chính thư mục `fa-app`, mà là các
-   file/thư mục *bên trong* nó) vào repo, rồi commit & push:
-   ```bash
-   git init
-   git add .
-   git commit -m "FA Manager web app"
-   git branch -M main
-   git remote add origin https://github.com/<username>/fa-manager.git
-   git push -u origin main
-   ```
-3. Vào repo trên GitHub → **Settings → Pages**.
-4. Ở mục **Build and deployment**, chọn **Source: Deploy from a branch**, **Branch: main**,
-   thư mục `/ (root)`, rồi bấm **Save**.
-5. Sau 1–2 phút, GitHub sẽ cấp một địa chỉ dạng:
-   `https://<username>.github.io/fa-manager/`
-   Mở link đó là xem được ứng dụng.
-
-> Lưu ý: vì đây là repo công khai theo mặc định của GitHub Pages (trừ khi bạn có GitHub Pro/Enterprise
-> để bật Pages cho repo private), dữ liệu tài sản nhúng trong `assets/data/*.js` sẽ **công khai**
-> với bất kỳ ai có link. Nếu dữ liệu nhạy cảm, nên dùng repo private + GitHub Enterprise, hoặc
-> host nội bộ (intranet) thay vì GitHub Pages công khai.
-
-## Cập nhật dữ liệu gốc từ Excel sau này
-
-Khi có file Excel mới hơn, cần export lại 3 sheet chính (Data, FA-Report, Broken, Record) thành
-JSON rồi build lại các file trong `assets/data/`. Nhắn lại để được hỗ trợ tạo bản cập nhật.
+Thư viện qua CDN: Firebase JS SDK 10, qrcode-generator, SheetJS.

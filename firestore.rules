@@ -1,0 +1,94 @@
+rules_version = '2';
+// Quản lý tài sản — Firestore security rules.
+// Dán toàn bộ file này vào Firebase console → Firestore Database → Rules → Publish.
+// Vai trò lưu ở users/{uid}.role: admin | manager | auditor. Tài khoản active == false bị chặn hết.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function prof() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function hasProf() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function active() { return hasProf() && prof().active == true; }
+    function role() { return prof().role; }
+    function isAdmin() { return active() && role() == 'admin'; }
+    function isManager() { return active() && (role() == 'admin' || role() == 'manager'); }
+    function appExists() { return exists(/databases/$(database)/documents/meta/app); }
+
+    // Public marker: tells the login page whether the first admin was created (+ login note, company name).
+    match /meta/app {
+      allow read: if true;
+      // first-run bootstrap: created together with the first admin's users doc
+      allow create: if signedIn() && !appExists()
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+      allow update: if isAdmin();
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      // first admin (only while meta/app does not exist yet), or admin creating accounts
+      allow create: if (signedIn() && request.auth.uid == uid && !appExists()
+                         && existsAfter(/databases/$(database)/documents/meta/app)
+                         && request.resource.data.role == 'admin' && request.resource.data.active == true)
+                    || isAdmin();
+      // admin edits anyone except own role/active; a user may only stamp lastLogin on own doc
+      allow update: if (isAdmin() && (request.auth.uid != uid
+                         || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'active'])))
+                    || (active() && request.auth.uid == uid
+                         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastLogin']));
+      allow delete: if isAdmin() && request.auth.uid != uid;
+    }
+
+    // Shared data: every active account reads; managers write; only admin deletes assets/employees.
+    match /assets/{id} {
+      allow read: if active();
+      allow create, update: if isManager();
+      allow delete: if isAdmin();
+    }
+    match /employees/{id} {
+      allow read: if active();
+      allow create, update: if isManager();
+      allow delete: if isAdmin();
+    }
+    match /transfers/{id} {
+      allow read: if active();
+      allow create, update: if isManager();
+      allow delete: if isAdmin();
+    }
+    match /loans/{id} {
+      allow read: if active();
+      allow create, update: if isManager();
+      allow delete: if isAdmin();
+    }
+    match /disposals/{id} {
+      allow read: if active();
+      allow create, update: if isManager();
+      allow delete: if isAdmin();
+    }
+    match /history/{id} {
+      allow read: if active();
+      allow create: if isManager();
+      allow update, delete: if false;
+    }
+    match /counters/{id} {
+      allow read, write: if isManager();
+    }
+    // Audits: managers create/apply/delete; auditors may only record results while the round is open.
+    match /audits/{id} {
+      allow read: if active();
+      allow create, delete: if isManager();
+      allow update: if isManager()
+        || (active() && role() == 'auditor' && resource.data.status == 'open'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['items', 'updatedAt']));
+    }
+    match /config/{doc} {
+      allow read: if active();
+      allow write: if (doc == 'settings' && isAdmin()) || (doc != 'settings' && isManager());
+    }
+    // Audit log: everyone active appends own entries; only admin reads; nobody edits.
+    match /logs/{id} {
+      allow read: if isAdmin();
+      allow create: if active() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}
